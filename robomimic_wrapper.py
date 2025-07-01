@@ -52,6 +52,66 @@ def make_robomimic_env(render=False, env='square', normalization_path=None, low_
 		env = wrapper_dict[wrapper](env, **args)
 	return env
 
+def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys=None, dppo_path=None):
+  shape_meta = {
+    "obs": {
+        "agentview_image": {
+            "shape": (3, 128, 128),
+            "type": "rgb"
+        },
+        "robot0_eye_in_hand_image": {
+            "shape": (3, 128, 128),
+            "type": "rgb"
+        },
+        "robot0_eef_pos": {
+            "shape": (3,)
+        },
+        "robot0_eef_quat": {
+            "shape": (4,)
+        },
+        "robot0_gripper_qpos": {
+            "shape": (2,)
+        }
+    },
+    "action": {
+        "shape": (7,)
+    }
+}
+  wrappers = OmegaConf.create({
+		'robomimic_image': {
+			'normalization_path': normalization_path,
+			'low_dim_keys': low_dim_keys,
+			'image_keys': ['agentview_image', 'robot0_eye_in_hand_image'],
+			'shape_meta': shape_meta,
+			'render_camera_name': ['agentview', 'robot0_eye_in_hand']
+		},
+	})
+  obs_modality_dict = {
+		"low_dim": (
+			wrappers.robomimic_image.low_dim_keys
+			if "robomimic_image" in wrappers
+			else wrappers.robomimic_lowdim.low_dim_keys
+		),
+		"rgb": (
+			wrappers.robomimic_image.image_keys
+			if "robomimic_image" in wrappers
+			else None
+		),
+	}
+  ObsUtils.initialize_obs_modality_mapping_from_dict(obs_modality_dict)
+  robomimic_env_cfg_path = f'{dppo_path}/cfg/robomimic/env_meta/{env}-img.json'
+  with open(robomimic_env_cfg_path, "r") as f:
+      env_meta = json.load(f)
+  env = EnvUtils.create_env_from_metadata(
+      env_meta=env_meta,
+      render=False,
+      render_offscreen=True,
+      use_image_obs=True,
+  )
+  env.env.hard_reset = False
+  for wrapper, args in wrappers.items():
+      env = wrapper_dict[wrapper](env, **args)
+  return env
 
 class ObservationWrapper(gym.Env):
 	def __init__(
@@ -76,19 +136,16 @@ class ObservationWrapper(gym.Env):
 		new_seed = options.get("seed", None)
 		if new_seed is not None:
 			self.seed(seed=new_seed)
-		raw_obs = self.env.reset()
-		obs = raw_obs['state'].flatten()
+		obs = self.env.reset()
 		return obs
 
 	def step(self, action):
-		raw_obs, reward, done, info = self.env.step(action)
+		obs, reward, done, info = self.env.step(action)
 		reward = (reward - self.reward_offset)
-		obs = raw_obs['state'].flatten()
 		return obs, reward, done, info
 
 	def render(self, **kwargs):
 		return self.env.render()
-	
 
 class ActionChunkWrapper(gymnasium.Env):
 	def __init__(self, env, action_mag=3, max_episode_steps=300):
@@ -105,13 +162,14 @@ class ActionChunkWrapper(gymnasium.Env):
 		self.action_space = action_space
 		self.act_dim = act_dim
 		obs_dim = self.env.observation_space['state'].shape[0]
-		observation_space = spaces.Box(
-			low=-np.ones(obs_dim),
-			high=np.ones(obs_dim),
-			dtype=np.float32
-		)
+		# observation_space = spaces.Box(
+		# 	low=-np.ones(obs_dim),
+		# 	high=np.ones(obs_dim),
+		# 	dtype=np.float32
+		# )
+		self.observation_space = self.env.observation_space
 		self.obs_dim = obs_dim
-		self.observation_space = observation_space
+		# self.observation_space = observation_space
 
 	def reset(self, seed=0):
 		obs = self.env.reset()
@@ -151,7 +209,6 @@ class ActionChunkWrapper(gymnasium.Env):
 	
 	def close(self):
 		return
-	
 
 class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def __init__(self, env, cfg=None, num_env=1):
@@ -232,7 +289,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 		self.venv.step_async(action_diffusion)
 		obs, reward, done, info = self.venv.step_wait()
-
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		obs_out = self.obs
 		if self.critic_type == 'dsrl_na':
@@ -240,8 +296,37 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		return obs_out.detach().cpu().numpy(), reward, done, info, action_out
 
 	def reset(self):
-		obs = self.venv.reset()
+		obs, info = self.venv.reset()
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		obs_out = self.obs
-		return obs_out.detach().cpu().numpy()
-	
+		return obs_out.detach().cpu().numpy(), info
+
+class ImageObservationWrapper(VecEnvWrapper):
+	def __init__(self, venv):
+		super().__init__(venv)
+		self.num_envs = venv.num_envs
+		state_space = venv.observation_space['state']
+		self.observation_space = state_space
+		self.action_space = venv.action_space
+
+	def reset(self):
+		obs = self.venv.reset()
+		state = obs['state']
+		image = obs['image'] if 'image' in obs else obs.get('rgb', None)
+		info = [ {'image': image[i]} for i in range(self.num_envs) ]
+		return state, info
+
+	def step_async(self, actions):
+		self.venv.step_async(actions)
+
+	def step_wait(self):
+		obs, reward, done, info = self.venv.step_wait()
+		state = obs['state']
+		image = obs['image'] if 'image' in obs else obs.get('rgb', None)
+		if image is not None:
+			for i in range(self.num_envs):
+				if isinstance(info[i], dict):
+					info[i]['image'] = image[i]
+				else:
+					info[i] = {'image': image[i]}
+		return state, reward, done, info

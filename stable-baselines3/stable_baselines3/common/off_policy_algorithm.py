@@ -11,7 +11,7 @@ import torch as th
 from gymnasium import spaces
 
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer
+from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer, ReplayBufferWithImage
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.noise import ActionNoise, VectorizedActionNoise
 from stable_baselines3.common.policies import BasePolicy
@@ -177,7 +177,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             if isinstance(self.observation_space, spaces.Dict):
                 self.replay_buffer_class = DictReplayBuffer
             else:
-                self.replay_buffer_class = ReplayBuffer
+                self.replay_buffer_class = ReplayBufferWithImage
 
         if self.replay_buffer is None:
             # Make a local copy as we should not pickle
@@ -426,7 +426,11 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self.logger.record("train/std", (self.actor.get_std()).mean().item())
 
         if len(self.ep_success_buffer) > 0:
-            self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            try:
+                self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            except:
+                ep_success_buffer = [v for d in self.ep_success_buffer for v in d.values()]
+                self.logger.record("rollout/success_rate", safe_mean(ep_success_buffer))
         # Pass the number of timesteps for tensorboard
         self.logger.dump(step=self.num_timesteps)
 
@@ -532,6 +536,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         :param log_interval: Log data every ``log_interval`` episodes
         :return:
         """
+        
+        def print_red(text):
+            print(f"\033[91m{text}\033[0m")
+        
         # Switch to eval mode (this affects batch norm / dropout)
         self.policy.set_training_mode(False)
 
@@ -558,6 +566,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
+            
+            # print_red(f"Next observation shape: {new_obs.shape}")
+            # print_red(f"Reward shape: {rewards.shape}")
+            # print_red(f"Infos: {infos}")
 
             self.num_timesteps += env.num_envs
             num_collected_steps += 1

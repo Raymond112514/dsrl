@@ -19,6 +19,9 @@ from stable_baselines3.common.vec_env import VecEnv
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
+def print_red(text):
+    print(f"\033[91m{text}\033[0m")
+
 
 class SACDiffusionNoise(OffPolicyAlgorithm):
 	"""
@@ -207,7 +210,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			# this will throw an error if a malformed string (different from 'auto')
 			# is passed
 			self.ent_coef_tensor = th.tensor(float(self.ent_coef), device=self.device)
-		
+
 		policy_noise = self.policy_class(
 			self.observation_space,
 			self.action_space,
@@ -245,6 +248,11 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		for gradient_step in range(gradient_steps):
 			# Sample replay buffer
 			replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)  # type: ignore[union-attr]
+			images = replay_data.images
+			images = images.cpu().detach().numpy()
+			import imageio
+			imageio.imwrite("image.png", images[0])
+			exit()
 
 			# We need to sample because `log_std` may have changed between two gradient steps
 			if self.use_sde:
@@ -291,7 +299,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
 				# td error + entropy term
-				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
 
 			# Get current Q-values estimates for each critic network
 			# using action from the replay buffer

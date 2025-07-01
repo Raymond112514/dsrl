@@ -24,6 +24,9 @@ def _worker(  # noqa: C901
 ) -> None:
     # Import here to avoid a circular import
     from stable_baselines3.common.env_util import is_wrapped
+    
+    def print_green(text):
+        print(f"\033[92m{text}\033[0m")
 
     parent_remote.close()
     env = _patch_env(env_fn_wrapper.var())
@@ -38,6 +41,9 @@ def _worker(  # noqa: C901
                 info["TimeLimit.truncated"] = truncated and not terminated
                 if done:
                     # save final observation where user can get it, then reset
+                    if isinstance(observation, dict):
+                        state = observation['state']
+                        observation = state
                     info["terminal_observation"] = observation
                     observation, reset_info = env.reset()
                 remote.send((observation, reward, done, info, reset_info))

@@ -9,7 +9,7 @@ Modified from https://github.com/real-stanford/diffusion_policy/blob/main/diffus
 
 import numpy as np
 import gym
-from gym import spaces
+from gymnasium import spaces
 import imageio
 
 
@@ -62,23 +62,32 @@ class RobomimicImageWrapper(gym.Env):
         self.low_dim_keys = low_dim_keys
         self.image_keys = image_keys
         self.obs_keys = low_dim_keys + image_keys
-        observation_space = spaces.Dict()
-        for key, value in shape_meta["obs"].items():
-            shape = value["shape"]
-            if key.endswith("rgb"):
-                min_value, max_value = 0, 1
-            elif key.endswith("state"):
-                min_value, max_value = -1, 1
-            else:
-                raise RuntimeError(f"Unsupported type {key}")
-            this_space = spaces.Box(
-                low=min_value,
-                high=max_value,
-                shape=shape,
-                dtype=np.float32,
-            )
-            observation_space[key] = this_space
-        self.observation_space = observation_space
+        self.observation_space = spaces.Dict({
+            "rgb": spaces.Box(low=0, high=255, shape=(256, 128, 3), dtype=np.uint8),
+            "state": spaces.Box(low=-1, high=1, shape=(23,), dtype=np.float32),
+        })
+        # for key, value in shape_meta['obs'].items():
+        #     shape = value['shape']
+        #     min_value, max_value = -1, 1
+        #     if key.endswith('image'):
+        #         min_value, max_value = 0, 1
+        #     elif key.endswith('quat'):
+        #         min_value, max_value = -1, 1
+        #     elif key.endswith('qpos'):
+        #         min_value, max_value = -1, 1
+        #     elif key.endswith('pos'):
+        #         # better range?
+        #         min_value, max_value = -1, 1
+        #     else:
+        #         raise RuntimeError(f"Unsupported type {key}")
+        #     this_space = spaces.Box(
+        #         low=min_value,
+        #         high=max_value,
+        #         shape=shape,
+        #         dtype=np.float32,
+        #     )
+        #     observation_space[key] = this_space
+        # self.observation_space = observation_space
 
     def normalize_obs(self, obs):
         obs = 2 * (
@@ -220,7 +229,6 @@ if __name__ == "__main__":
     )
     wrapper.seed(0)
     obs = wrapper.reset()
-    print(obs.keys())
     img = wrapper.render()
     wrapper.close()
     plt.imshow(img)

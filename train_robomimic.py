@@ -8,6 +8,8 @@ import wandb
 import numpy as np
 import hydra
 from omegaconf import OmegaConf
+import moviepy
+import imageio
 
 from stable_baselines3 import SAC, SACDiffusionNoise
 from stable_baselines3.common.callbacks import CheckpointCallback, BaseCallback
@@ -20,8 +22,6 @@ OmegaConf.register_new_resolver("round_up", math.ceil)
 OmegaConf.register_new_resolver("round_down", math.floor)
 
 base_path = os.path.dirname(os.path.abspath(__file__))
-
-
 
 class CustomWandbCallback(BaseCallback):
 	def __init__(self, 
@@ -102,6 +102,10 @@ class CustomWandbCallback(BaseCallback):
 			self.evaluate(self.locals['self'], deterministic=False)
 			if self.deterministic_eval:
 				self.evaluate(self.locals['self'], deterministic=True)
+    
+		if self.total_timesteps % 100 == 0:
+			print(f'visualizing rollout at timestep {self.total_timesteps}')
+			self.visualize_rollout(self.locals['self'], deterministic=False)
 		return True
 	
 	def evaluate(self, agent, deterministic=False, pretrain=False):
@@ -140,10 +144,28 @@ class CustomWandbCallback(BaseCallback):
 							f"{name}/success_rate": success_rate,
 							f"{name}/timesteps": self.total_timesteps,
 						}, step=self.log_count)
+      
+	def visualize_rollout(self, agent, deterministic=False):
+		env = self.eval_env
+		frames = []
+		with torch.no_grad():
+			obs = env.reset()
+			for _ in range(self.max_steps):
+				frame = env.render()
+				print(frame.shape)
+				frames.append(frame)
+				if self.critic_type == 'dsrl_sac':
+					action, _ = agent.predict(obs, deterministic=deterministic)
+				elif self.critic_type == 'dsrl_na':
+					action, _ = agent.predict_diffused(obs, deterministic=deterministic)
+				next_obs, reward, done, info = env.step(action)
+				obs = next_obs
+		frames = np.array(frames)
+		if self.use_wandb:
+			wandb.log({"video": wandb.Video(frames, fps=10, format="gif")})
 
 	def set_timesteps(self, timesteps):
 		self.total_timesteps = timesteps
-
 
 def collect_rollouts(model, env, num_rollouts, max_steps, noise_critic, log_data=True):
 	success = []
@@ -252,7 +274,7 @@ def main(cfg: OmegaConf):
 
 	num_env = cfg.env.n_envs
 	def make_env():
-		env = make_robomimic_env(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path)
+		env = make_robomimic_env(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path, render=True)
 		env = ObservationWrapper(env, reward_offset=cfg.env.reward_offset)
 		wrapper = ActionChunkWrapper(env, action_mag=cfg.train.action_magnitude, max_episode_steps=cfg.env.max_episode_steps)
 		return wrapper
@@ -352,6 +374,7 @@ def main(cfg: OmegaConf):
 	num_env_eval = 25
 	eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, cfg=cfg, num_env=num_env_eval)
+	print(eval_env.render().shape)
 	eval_env.seed(cfg.seed + num_env + 1) 
 
 	if cfg.use_wandb:

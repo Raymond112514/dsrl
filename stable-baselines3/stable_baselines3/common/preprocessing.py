@@ -5,7 +5,7 @@ import numpy as np
 import torch as th
 from gymnasium import spaces
 from torch.nn import functional as F
-
+import gym
 
 def is_image_space_channels_first(observation_space: spaces.Box) -> bool:
     """
@@ -139,7 +139,6 @@ def preprocess_obs(
     else:
         raise NotImplementedError(f"Preprocessing not implemented for {observation_space}")
 
-
 def get_obs_shape(
     observation_space: spaces.Space,
 ) -> Union[tuple[int, ...], dict[str, tuple[int, ...]]]:
@@ -162,7 +161,6 @@ def get_obs_shape(
         return observation_space.shape
     elif isinstance(observation_space, spaces.Dict):
         return {key: get_obs_shape(subspace) for (key, subspace) in observation_space.spaces.items()}  # type: ignore[misc]
-
     else:
         raise NotImplementedError(f"{observation_space} observation space is not supported")
 

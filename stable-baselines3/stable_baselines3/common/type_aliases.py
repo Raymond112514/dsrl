@@ -52,6 +52,14 @@ class ReplayBufferSamples(NamedTuple):
     next_observations: th.Tensor
     dones: th.Tensor
     rewards: th.Tensor
+    
+class ReplayBufferSamplesWithImage(NamedTuple):
+    observations: th.Tensor
+    actions: th.Tensor
+    next_observations: th.Tensor
+    dones: th.Tensor
+    rewards: th.Tensor
+    images: th.Tensor
 
 
 class DictReplayBufferSamples(NamedTuple):
