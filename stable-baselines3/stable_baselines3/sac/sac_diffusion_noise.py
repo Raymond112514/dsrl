@@ -2,6 +2,7 @@ from typing import Any, ClassVar, Optional, TypeVar, Union
 
 import numpy as np
 import torch as th
+import torch
 from gymnasium import spaces
 from torch.nn import functional as F
 
@@ -16,6 +17,10 @@ from stable_baselines3.sac.policies import Actor, CnnPolicy, MlpPolicy, MultiInp
 from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, RolloutReturn, Schedule, TrainFreq, TrainFrequencyUnit
 from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
+
+import sys
+sys.path.append("/global/home/users/r112358/dsrl/preference")
+from reward_model import RewardModel
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
@@ -173,6 +178,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.diffusion_critic_grad_steps = diffusion_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
 
+		self.reward_model = RewardModel().to(self.device)
+		self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/can.pth")
+		self.reward_model.eval()
+
 		if _init_setup_model:
 			self._setup_model()
 
@@ -248,11 +257,6 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		for gradient_step in range(gradient_steps):
 			# Sample replay buffer
 			replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)  # type: ignore[union-attr]
-			images = replay_data.images
-			images = images.cpu().detach().numpy()
-			import imageio
-			imageio.imwrite("image.png", images[0])
-			exit()
 
 			# We need to sample because `log_std` may have changed between two gradient steps
 			if self.use_sde:
@@ -299,7 +303,16 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
 				# td error + entropy term
-				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
+				
+				obs_front = replay_data.images[:, :128, :, :]
+				obs_wrist = replay_data.images[:, 128:, :, :]
+				obs = torch.cat([obs_front, obs_wrist], dim=2)
+				rewards_int, rewards_std = self.reward_model.get_rewards(obs, batch_size=32)
+				rewards_int = torch.from_numpy(rewards_int).unsqueeze(-1).to(self.device).float()
+				shaped_rewards = rewards_int + 5 * replay_data.rewards
+				#print(rewards_int.shape, replay_data.rewards.shape)
+
+				target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
 
 			# Get current Q-values estimates for each critic network
 			# using action from the replay buffer

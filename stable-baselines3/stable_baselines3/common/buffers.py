@@ -24,6 +24,8 @@ try:
 except ImportError:
     psutil = None
 
+def print_green(text):
+    print(f"\033[92m{text}\033[0m")
 
 class BaseBuffer(ABC):
     """
@@ -117,13 +119,13 @@ class BaseBuffer(ABC):
         upper_bound = self.buffer_size if self.full else self.pos
         if self.offline_mix_ratio > 0:
             if self.offline_steps > 0 and self.pos > 2*self.offline_steps:
-                prob = np.ones(self.pos)
+                prob = np.ones(upper_bound)
                 prob[:self.offline_steps] = 1 / self.offline_steps * self.offline_mix_ratio
                 prob[self.offline_steps:] = 1 / (self.pos - self.offline_steps) * (1 - self.offline_mix_ratio)
             else:
-                prob = np.ones(self.pos) / self.pos
+                prob = np.ones(upper_bound) / upper_bound
         else:
-            prob = np.ones(self.pos) / self.pos
+            prob = np.ones(upper_bound) / upper_bound
         prob = prob / prob.sum()
         batch_inds = np.random.choice(np.arange(upper_bound).astype(int), p=prob, size=batch_size)
         # batch_inds = np.random.randint(0, upper_bound, size=batch_size)
@@ -650,6 +652,8 @@ class DictReplayBuffer(ReplayBuffer):
                 for _, obs in self.observations.items():
                     next_obs_nbytes += obs.nbytes
                 total_memory_usage += next_obs_nbytes
+
+            print_green(f"Total memory usage (GB): {total_memory_usage / 1e9}, Available memory (GB): {mem_available / 1e9}")
 
             if total_memory_usage > mem_available:
                 # Convert to GB

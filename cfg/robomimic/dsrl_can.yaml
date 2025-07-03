@@ -15,7 +15,7 @@ critic_type: dsrl_na # options are: dsrl_na, dsrl_sac
 
 seed: 1
 device: cuda:0
-use_wandb: False
+use_wandb: True
 env_name: can
 log_dir: ./logs 
 obs_dim: 23
@@ -37,7 +37,7 @@ env:
   reset_at_iteration: False
   save_video: False
   best_reward_threshold_for_success: 1 
-  reward_offset: 1
+  reward_offset: 0
   wrappers:
     robomimic_lowdim:
       normalization_path: ${normalization_path}

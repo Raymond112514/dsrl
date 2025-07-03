@@ -312,7 +312,7 @@ def main(cfg: OmegaConf):
 			"MlpPolicy",
 			env,
 			learning_rate=cfg.train.actor_lr,
-			buffer_size=20000000,  # Replay buffer size
+			buffer_size=100000,  # Replay buffer size
 			learning_starts=1,  # How many steps before learning starts (total steps for all env combined)
 			batch_size=cfg.train.batch_size,
 			tau=cfg.train.tau,  # Target network update rate
