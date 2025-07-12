@@ -6,7 +6,7 @@ hydra:
 
 name: robomimic_square_dsrl_${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
 logdir: ${log_dir}/robomimic-dsrl/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
-base_policy_path: ./dppo/log/robomimic-pretrain/square_pre_diffusion_mlp_ta4_td100_ddim-100steps/2025-04-11_19-13-26_44/checkpoint/state_3000.pt
+base_policy_path: ./dppo/log/robomimic-pretrain/square_pre_diffusion_mlp_ta4_td100_ddim-100steps/2025-04-11_19-13-26_44/checkpoint/square_50_demo_1000_epoch.pt
 offline_data_path: ./dppo/log/robomimic/square_traj_data/train_offline.npz
 normalization_path: ./dppo/log/robomimic/${env_name}/normalization.npz
 dppo_path: ./dppo
@@ -15,7 +15,7 @@ critic_type: dsrl_na
 
 seed: 1
 device: cuda:0
-use_wandb: False
+use_wandb: True
 env_name: square
 log_dir: ./logs 
 obs_dim: 23

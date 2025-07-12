@@ -6,7 +6,7 @@ hydra:
 
 name: robomimic_can_dsrl_${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
 logdir: ${log_dir}/robomimic-dsrl/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
-base_policy_path: ./dppo/log/robomimic-pretrain/can/can_pre_diffusion_mlp_ta4_td20/2024-06-28_13-29-54/checkpoint/state_5000.pt
+base_policy_path: /global/home/users/r112358/dsrl/dppo/log/robomimic-pretrain/can/50_demo_1000_epoch.pt #/global/home/users/r112358/dsrl/weights/state_2000.pt
 offline_data_path: ./dppo/log/robomimic/can_test/train_offline.npz
 dppo_path: ./dppo
 normalization_path: ./dppo/log/robomimic/${env_name}/normalization.npz
@@ -15,7 +15,7 @@ critic_type: dsrl_na # options are: dsrl_na, dsrl_sac
 
 seed: 1
 device: cuda:0
-use_wandb: False
+use_wandb: True
 env_name: can
 log_dir: ./logs 
 obs_dim: 23

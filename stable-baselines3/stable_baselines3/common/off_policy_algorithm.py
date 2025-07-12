@@ -426,7 +426,11 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self.logger.record("train/std", (self.actor.get_std()).mean().item())
 
         if len(self.ep_success_buffer) > 0:
-            self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            try:
+                self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            except:
+                ep_success_buffer = [v for d in self.ep_success_buffer for v in d.values()]
+                self.logger.record("rollout/success_rate", safe_mean(ep_success_buffer))
         # Pass the number of timesteps for tensorboard
         self.logger.dump(step=self.num_timesteps)
 

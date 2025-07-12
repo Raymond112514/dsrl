@@ -291,7 +291,11 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
 				# td error + entropy term
+				
+				shaped_rewards = replay_data.rewards * 5 + 2 * th.rand(replay_data.rewards.shape, device=self.device) - 1
 				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+
+
 
 			# Get current Q-values estimates for each critic network
 			# using action from the replay buffer
