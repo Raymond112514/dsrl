@@ -2,9 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
-from torchvision.models.resnet import ResNet
-from torchvision.models.resnet import BasicBlock
-      
+
 class RewardModel(nn.Module):
     def __init__(self, 
                  num_heads=3,
@@ -12,28 +10,35 @@ class RewardModel(nn.Module):
                  device="cuda:0"):
         super().__init__()
         self.num_heads = num_heads
-        self.reward_nets = self.build_resnet_reward_model().to(device)
+        self.reward_nets = self.build_mlp_reward_model().to(device)
         self.optimizer = [torch.optim.Adam(self.reward_nets[i].parameters(), lr=learning_rate) for i in range(self.num_heads)]
         self.device = device
-        self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
-        self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
-    
-    def build_resnet_reward_model(self):
+
+    def build_mlp_reward_model(self):
+        in_dim = 23
+        hidden_dims = [512, 256, 128]
+        out_dim = 1
+        def build_mlp(in_dim=in_dim, hidden_dims=hidden_dims, out_dim=out_dim):
+            layers = []
+            prev_dim = in_dim
+            for hidden_dim in hidden_dims:
+                layers.extend([
+                    nn.Linear(prev_dim, hidden_dim),
+                    nn.ReLU()
+                ])
+                prev_dim = hidden_dim
+            layers.append(nn.Linear(prev_dim, out_dim))
+            return nn.Sequential(*layers)
         model = nn.ModuleList([
-            ResNet(BasicBlock, [2, 2, 2, 2], num_classes=1) for _ in range(self.num_heads)
+            build_mlp() for _ in range(self.num_heads)
         ])
         return model
-    
+
     def normalize(self, obs):
         if isinstance(obs, np.ndarray):
             obs = torch.from_numpy(obs)
-        if obs.shape[1] != 3:
-            obs = obs.permute(0, 3, 1, 2)
         obs = obs.float()
-        if torch.max(obs) >= 255.0:
-            obs = obs.div(255.0)
-        obs = obs.to(self.device)        
-        obs = (obs - self.mean) / self.std
+        obs = obs.to(self.device)
         return obs
 
     def forward(self, obs, idx=None):

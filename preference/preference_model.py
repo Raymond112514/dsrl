@@ -83,25 +83,25 @@ class VLMPreferenceModel:
         else:
             return "indifferent"
 
-    def get_preference(self, frame1, frame2):
+    def get_preference(self, frame1, frame2, state1, state2):
         try:
             response = self.get_gemini_response(frame1, frame2)
             #print(response.usage_metadata)
             result = self.parse_best_frame(response.text)
-            return dict(frame1=frame1, frame2=frame2, result=result, response=response.text)
+            return dict(frame1=state1, frame2=state2, result=result, response=response.text)
         except Exception as e:
             logger.warning(f"Failed to get preference due to: {e}")
-            return dict(frame1=frame1, frame2=frame2, result="error", response=str(e))
+            return dict(frame1=state1, frame2=state2, result="error", response=str(e))
         
-    def sample_pairs(self, obs, num_samples):
+    def sample_pairs(self, obs, state, num_samples):
         idx = np.random.choice(len(obs), size=2 * num_samples, replace=False)
-        return obs[idx[:len(idx)//2]], obs[idx[len(idx)//2:]]
+        return obs[idx[:len(idx)//2]], obs[idx[len(idx)//2:]], state[idx[:len(idx)//2]], state[idx[len(idx)//2:]]
 
-    def sample_preference(self, obs, num_samples):
+    def sample_preference(self, obs, state, num_samples):
         futures = []
-        frame1, frame2 = self.sample_pairs(obs, num_samples)
+        frame1, frame2, state1, state2 = self.sample_pairs(obs, state, num_samples)
         def sample_task(i):
-            return self.get_preference(frame1[i], frame2[i])
+            return self.get_preference(frame1[i], frame2[i], state1[i], state2[i])
         for i in range(num_samples):
             futures.append(self.executor.submit(sample_task, i))
         results = []

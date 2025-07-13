@@ -225,7 +225,7 @@ def load_offline_data(model, offline_data_path, n_env):
 	model.replay_buffer.final_offline_step()
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_square.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_can.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)
@@ -379,6 +379,7 @@ def main(cfg: OmegaConf):
 	if cfg.train.init_rollouts > 0:
 		collect_rollouts(model, env, cfg.train.init_rollouts, MAX_STEPS, cfg.critic_type=='dsrl_na')	
 		logging_callback.set_timesteps(cfg.train.init_rollouts * cfg.env.max_episode_steps * num_env)
+
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
