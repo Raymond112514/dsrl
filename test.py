@@ -379,7 +379,8 @@ def main(cfg: OmegaConf):
 	if cfg.train.init_rollouts > 0:
 		collect_rollouts(model, env, cfg.train.init_rollouts, MAX_STEPS, cfg.critic_type=='dsrl_na')	
 		logging_callback.set_timesteps(cfg.train.init_rollouts * cfg.env.max_episode_steps * num_env)
-
+		for i in range(5):
+			model.sample_preference(100)
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent

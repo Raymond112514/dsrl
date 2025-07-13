@@ -379,15 +379,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self._n_updates += gradient_steps
   
 		## Generate Preference Data
-		if self.num_timesteps % 1000 == 0 and self.num_calls < 15000:
-			obs_front = replay_data.images[:, :128, :, :]
-			obs_wrist = replay_data.images[:, 128:, :, :]
-			obs = torch.cat([obs_front, obs_wrist], dim=2)
-			obs = obs.detach().cpu().numpy()
-			state = replay_data.observations.detach().cpu().numpy()
-			for preference in self.preference_model.sample_preference(obs, state, num_samples=200):
-				self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
-			self.num_calls += 200
+		if self.num_timesteps % 500 == 0 and self.num_calls < 15000:
+			self.sample_preference(100)
   
   	## Update Preference Model
 		if self.num_timesteps % 1000 == 0 and len(self.preference_buffer) >= 100:
@@ -408,6 +401,17 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.logger.record("train/noise_critic_loss", np.mean(noise_critic_losses))
 		if len(ent_coef_losses) > 0:
 			self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
+
+	def sample_preference(self, n_samples):
+		replay_data = self.replay_buffer.sample(256, env=self._vec_normalize_env)
+		obs_front = replay_data.images[:, :128, :, :]
+		obs_wrist = replay_data.images[:, 128:, :, :]
+		obs = torch.cat([obs_front, obs_wrist], dim=2)
+		obs = obs.detach().cpu().numpy()
+		state = replay_data.observations.detach().cpu().numpy()
+		for preference in self.preference_model.sample_preference(obs, state, num_samples=n_samples):
+			self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
+			self.num_calls += n_samples
 
 
 	def update_noise_critic(self, replay_data):

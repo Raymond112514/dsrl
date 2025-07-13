@@ -37,7 +37,7 @@ env:
   reset_at_iteration: False
   save_video: False
   best_reward_threshold_for_success: 1 
-  reward_offset: 0
+  reward_offset: 1
   wrappers:
     robomimic_lowdim:
       normalization_path: ${normalization_path}
