@@ -1,5 +1,6 @@
 import torch
 import numpy as np
+import pickle
 
 class PreferenceBuffer:
     PREFERENCE_MAP = {
@@ -57,12 +58,34 @@ class PreferenceBuffer:
             return -1
 
     def __iter__(self, batch_size=32):
-        indices = np.arange(self.size)
-        np.random.shuffle(indices)
-        for start in range(0, self.size, batch_size):
-            end = min(start + batch_size, self.size)
-            batch_indices = indices[start:end]
+        idx = 0
+        while idx < self.size:
+            end = min(idx + batch_size, self.size)
+            batch_indices = np.arange(idx, end)
             frame1_batch = torch.from_numpy(self.frame1[batch_indices])
             frame2_batch = torch.from_numpy(self.frame2[batch_indices])
             preference_batch = torch.from_numpy(self.preference[batch_indices])
             yield frame1_batch, frame2_batch, preference_batch
+            idx = end
+            
+    def save(self):
+        with open("preference_buffer.pkl", "wb") as f:
+            pickle.dump(self, f)
+            
+if __name__ == "__main__":
+    import itertools
+    buffer = PreferenceBuffer(max_size=100000, image_shape=(128, 256, 3))
+    for i in range(100):
+        buffer.add(np.zeros((128, 256, 3)), np.zeros((128, 256, 3)), i)
+    buffer_iter = itertools.cycle(buffer)
+    
+    for i in range(1):
+        frame1, frame2, preference = next(buffer_iter)
+        print(preference)
+        
+    for i in range(100, 200):
+        buffer.add(np.zeros((128, 256, 3)), np.zeros((128, 256, 3)), i)
+        
+    for i in range(20):
+        frame1, frame2, preference = next(buffer_iter)
+        print(preference)

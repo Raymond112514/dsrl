@@ -11,11 +11,14 @@ from stable_baselines3.common.vec_env import VecEnvWrapper
 # sys.path.append('../dppo_modified')
 import json
 
+def print_green(text):
+	print(f"\033[92m{text}\033[0m")
+
 from env.gym_utils.wrapper import wrapper_dict
 import robomimic.utils.env_utils as EnvUtils
 import robomimic.utils.obs_utils as ObsUtils
 
-def make_robomimic_env(render=False, env='square', normalization_path=None, low_dim_keys=None, dppo_path=None):
+def make_robomimic_env(render=False, env='square', normalization_path=None, low_dim_keys=None, dppo_path=None, eval=False):
 	wrappers = OmegaConf.create({
 		'robomimic_lowdim': {
 			'normalization_path': normalization_path,
@@ -102,6 +105,11 @@ def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys
   robomimic_env_cfg_path = f'{dppo_path}/cfg/robomimic/env_meta/{env}-img.json'
   with open(robomimic_env_cfg_path, "r") as f:
       env_meta = json.load(f)
+  del env_meta['env_kwargs']['camera_names']
+  env_meta['env_kwargs']['camera_heights'] = 128
+  env_meta['env_kwargs']['camera_widths'] = 128
+  env_meta['env_kwargs']['camera_names'] = ['agentview', 'robot0_eye_in_hand']
+  env_meta['env_kwargs']['reward_shaping'] = False
   env = EnvUtils.create_env_from_metadata(
       env_meta=env_meta,
       render=False,
@@ -330,3 +338,4 @@ class ImageObservationWrapper(VecEnvWrapper):
 				else:
 					info[i] = {'image': image[i]}
 		return state, reward, done, info
+

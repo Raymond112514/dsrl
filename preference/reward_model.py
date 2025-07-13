@@ -53,6 +53,7 @@ class RewardModel(nn.Module):
     
     def compute_loss(self, obs0, obs1, preference, idx=0):
         obs0, obs1, preference = obs0.to(self.device), obs1.to(self.device), preference.to(self.device)
+        preference = preference.squeeze(-1)
         mask = (preference != -1).float()
         probs = self.bradley_terry_probability(obs0, obs1, idx)
         target_probs = preference.float()
@@ -91,3 +92,13 @@ class RewardModel(nn.Module):
     
     def load(self, path):
         self.reward_nets.load_state_dict(torch.load(path))
+        
+if __name__ == "__main__":
+    reward_model = RewardModel(num_heads=3, learning_rate=1e-4, device="cuda:0")
+    reward_model.eval()
+    
+    obs0 = torch.randn(32, 128, 256, 3).to("cuda:0")
+    obs1 = torch.randn(32, 128, 256, 3).to("cuda:0")
+    preference = torch.randint(0, 2, (32, 1)).to("cuda:0")
+    loss = reward_model.update_head(obs0, obs1, preference)
+    print(loss)
