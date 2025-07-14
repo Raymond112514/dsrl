@@ -16,6 +16,7 @@ from stable_baselines3.common.callbacks import CheckpointCallback, BaseCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv
 from robomimic_wrapper import DiffusionPolicyEnvWrapper, ObservationWrapper, ActionChunkWrapper, make_robomimic_env, make_robomimic_env_image, ImageObservationWrapper
+from functools import partial
 
 OmegaConf.register_new_resolver("eval", eval, replace=True)
 OmegaConf.register_new_resolver("round_up", math.ceil)
@@ -225,7 +226,7 @@ def load_offline_data(model, offline_data_path, n_env):
 	model.replay_buffer.final_offline_step()
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_can.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_square.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)
@@ -248,13 +249,13 @@ def main(cfg: OmegaConf):
 	MAX_STEPS = int(cfg.env.max_episode_steps / cfg.act_steps)
 
 	num_env = cfg.env.n_envs
-	def make_env():
-		env = make_robomimic_env_image(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path)
+	def make_env(shaped_rewards):
+		env = make_robomimic_env_image(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path, shaped_rewards=shaped_rewards)
 		env = ObservationWrapper(env, reward_offset=cfg.env.reward_offset)
 		wrapper = ActionChunkWrapper(env, action_mag=cfg.train.action_magnitude, max_episode_steps=cfg.env.max_episode_steps)
 		return wrapper
 
-	env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv) #(4, 256, 128, 3), (4, 23)
+	env = make_vec_env(partial(make_env, shaped_rewards=False), n_envs=num_env, vec_env_cls=SubprocVecEnv) #(4, 256, 128, 3), (4, 23)
 	env = ImageObservationWrapper(env)
 	env = DiffusionPolicyEnvWrapper(env, cfg=cfg, num_env=num_env)
  
@@ -347,7 +348,7 @@ def main(cfg: OmegaConf):
 	)
  
 	num_env_eval = 25
-	eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
+	eval_env = make_vec_env(partial(make_env, shaped_rewards=False), n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
 	eval_env = ImageObservationWrapper(eval_env)
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, cfg=cfg, num_env=num_env_eval)
 	eval_env.seed(cfg.seed + num_env + 1) 
@@ -381,6 +382,7 @@ def main(cfg: OmegaConf):
 		logging_callback.set_timesteps(cfg.train.init_rollouts * cfg.env.max_episode_steps * num_env)
 		for i in range(5):
 			model.sample_preference(100)
+		print(model.preference_buffer[0])
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent

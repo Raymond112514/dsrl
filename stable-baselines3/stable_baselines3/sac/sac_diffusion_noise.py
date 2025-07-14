@@ -188,14 +188,14 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 
 		## Reward Model
 		self.reward_model = RewardModel().to(self.device)
-		#self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/square.pth")
+		self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/square_state.pth")
 		self.reward_model.eval()
-		self.preference_model = VLMPreferenceModel(example_response=CAN_EXAMPLE_RESPONSE, 
-                                               example_frames_path=["/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_1.png",
-                                                                    "/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_2.png"],
-                                               task_description=CAN_TASK_DESCRIPTION)
-		print_green(f"Loaded reward model, the task is {CAN_TASK_DESCRIPTION}, using gpu {self.device}")
-		self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(23, ))
+		self.preference_model = VLMPreferenceModel(example_response=SQUARE_EXAMPLE_RESPONSE, 
+                                               example_frames_path=["/global/home/users/r112358/dsrl/preference/in_context_examples/square/example_1.png",
+                                                                    "/global/home/users/r112358/dsrl/preference/in_context_examples/square/example_2.png"],
+                                               task_description=SQUARE_TASK_DESCRIPTION)
+		print_green(f"Loaded reward model, the task is {SQUARE_TASK_DESCRIPTION}, using gpu {self.device}")
+		self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(23, ), dtype=np.float32)
 		self.dataset_iterator = itertools.cycle(self.preference_buffer)
 		self.num_calls = 0
 
@@ -392,7 +392,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		## Save Model
 		if self.num_timesteps % 1000 == 0:
 			print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
-			self.reward_model.save("square_trained_reward_model.pth")
+			self.reward_model.save("pretrained_square_trained_reward_model.pth")
    
 		self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
 		self.logger.record("train/ent_coef", np.mean(ent_coefs))
@@ -411,7 +411,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		state = replay_data.observations.detach().cpu().numpy()
 		for preference in self.preference_model.sample_preference(obs, state, num_samples=n_samples):
 			self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
-			self.num_calls += n_samples
+		self.num_calls += n_samples
 
 
 	def update_noise_critic(self, replay_data):

@@ -11,9 +11,10 @@ class PreferenceBuffer:
 
     def __init__(self, 
                  max_size=100000,
-                 image_shape=(128, 256, 3)):
-        self.frame1 = np.empty((max_size, *image_shape), dtype=np.uint8)
-        self.frame2 = np.empty((max_size, *image_shape), dtype=np.uint8)
+                 image_shape=(128, 256, 3),
+                 dtype=np.float32):
+        self.frame1 = np.empty((max_size, *image_shape), dtype=dtype)
+        self.frame2 = np.empty((max_size, *image_shape), dtype=dtype)
         self.preference = np.empty((max_size, 1), dtype=np.int64)
         self.size = 0 
         self.max_size = max_size

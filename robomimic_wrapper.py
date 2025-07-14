@@ -55,7 +55,7 @@ def make_robomimic_env(render=False, env='square', normalization_path=None, low_
 		env = wrapper_dict[wrapper](env, **args)
 	return env
 
-def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys=None, dppo_path=None):
+def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys=None, dppo_path=None, shaped_rewards=False):
   shape_meta = {
     "obs": {
         "agentview_image": {
@@ -109,7 +109,7 @@ def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys
   env_meta['env_kwargs']['camera_heights'] = 128
   env_meta['env_kwargs']['camera_widths'] = 128
   env_meta['env_kwargs']['camera_names'] = ['agentview', 'robot0_eye_in_hand']
-  env_meta['env_kwargs']['reward_shaping'] = False
+  env_meta['env_kwargs']['reward_shaping'] = shaped_rewards
   env = EnvUtils.create_env_from_metadata(
       env_meta=env_meta,
       render=False,

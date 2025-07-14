@@ -14,23 +14,19 @@ class RewardModel(nn.Module):
         self.optimizer = [torch.optim.Adam(self.reward_nets[i].parameters(), lr=learning_rate) for i in range(self.num_heads)]
         self.device = device
 
-    def build_mlp_reward_model(self):
-        in_dim = 23
-        hidden_dims = [512, 256, 128]
-        out_dim = 1
-        def build_mlp(in_dim=in_dim, hidden_dims=hidden_dims, out_dim=out_dim):
-            layers = []
-            prev_dim = in_dim
-            for hidden_dim in hidden_dims:
-                layers.extend([
-                    nn.Linear(prev_dim, hidden_dim),
-                    nn.ReLU()
-                ])
-                prev_dim = hidden_dim
-            layers.append(nn.Linear(prev_dim, out_dim))
-            return nn.Sequential(*layers)
+    def build_mlp_reward_model(self, obs_dim=23, hidden_dims=[512, 256, 128], num_heads=3):
+        layers = []
+        for i in range(len(hidden_dims)):
+            if i == 0:
+                layers.append(nn.Linear(obs_dim, hidden_dims[i]))
+            else:
+                layers.append(nn.Linear(hidden_dims[i-1], hidden_dims[i]))
+            layers.append(nn.LayerNorm(hidden_dims[i]))
+            layers.append(nn.LeakyReLU(0.1))
+        layers.append(nn.Linear(hidden_dims[-1], 1))
+        layers.append(nn.Tanh())
         model = nn.ModuleList([
-            build_mlp() for _ in range(self.num_heads)
+            nn.Sequential(*layers) for _ in range(num_heads)
         ])
         return model
 
