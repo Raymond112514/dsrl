@@ -26,6 +26,9 @@ from buffer import PreferenceBuffer
 from in_context_prompts import CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
 from task_descriptions import CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
 
+sys.path.append("/global/home/users/r112358/dsrl/exploration")
+from exploration import ExplorationModel
+
 import itertools
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
@@ -188,16 +191,19 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 
 		## Reward Model
 		self.reward_model = RewardModel().to(self.device)
-		self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/square_state.pth")
+		#self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/square_state.pth")
 		self.reward_model.eval()
-		self.preference_model = VLMPreferenceModel(example_response=SQUARE_EXAMPLE_RESPONSE, 
-                                               example_frames_path=["/global/home/users/r112358/dsrl/preference/in_context_examples/square/example_1.png",
-                                                                    "/global/home/users/r112358/dsrl/preference/in_context_examples/square/example_2.png"],
-                                               task_description=SQUARE_TASK_DESCRIPTION)
-		print_green(f"Loaded reward model, the task is {SQUARE_TASK_DESCRIPTION}, using gpu {self.device}")
+		self.preference_model = VLMPreferenceModel(example_response=CAN_EXAMPLE_RESPONSE, 
+                                               example_frames_path=["/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_1.png",
+                                                                    "/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_2.png"],
+                                               task_description=CAN_TASK_DESCRIPTION)
+		print_green(f"Loaded reward model, the task is {CAN_TASK_DESCRIPTION}, using gpu {self.device}")
 		self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(23, ), dtype=np.float32)
 		self.dataset_iterator = itertools.cycle(self.preference_buffer)
 		self.num_calls = 0
+
+		## Exploration Model
+		self.exploration_model = ExplorationModel(input_dim=23, hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
 
 		if _init_setup_model:
 			self._setup_model()
@@ -320,11 +326,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
 				# td error + entropy term
-				
-				state = replay_data.observations.detach().cpu().numpy()
-				rewards_int, _ = self.reward_model.get_rewards(state, batch_size=512)
-				rewards_int = torch.from_numpy(rewards_int).unsqueeze(-1).to(self.device).float()
-				shaped_rewards = rewards_int + 5 * replay_data.rewards
+				shaped_rewards = self.label_rewards(replay_data, threshold=0.1)
     
 				target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
 
@@ -382,17 +384,18 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		if self.num_timesteps % 500 == 0 and self.num_calls < 15000:
 			self.sample_preference(100)
   
-  	## Update Preference Model
+		## Update Reward Model
 		if self.num_timesteps % 1000 == 0 and len(self.preference_buffer) >= 100:
-			for _ in range(4):
-				segment0, segment1, preference = next(self.dataset_iterator)
-				reward_model_losses = self.reward_model.update_all_heads(segment0, segment1, preference)
-			self.logger.record("train/reward_model_loss", np.mean(reward_model_losses))
+			self.update_reward_model(n_epochs=4)
+
+		## Update Exploration Model
+		if self.num_timesteps % 200 == 0:
+			self.update_exploration_model(replay_data)
    
 		## Save Model
 		if self.num_timesteps % 1000 == 0:
 			print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
-			self.reward_model.save("pretrained_square_trained_reward_model.pth")
+			#self.reward_model.save("pretrained_square_trained_reward_model.pth")
    
 		self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
 		self.logger.record("train/ent_coef", np.mean(ent_coefs))
@@ -413,6 +416,28 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
 		self.num_calls += n_samples
 
+	def label_rewards(self, replay_data, threshold):
+		state = replay_data.observations
+		rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
+		exp_bonus = self.exploration_model.get_score(state)
+		#mask = rewards_est > threshold
+		scale = (rewards_est + 1) / 2
+		scale = torch.from_numpy(scale).unsqueeze(-1).to(self.device).float()
+		exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
+		#mask = torch.from_numpy(mask).unsqueeze(-1).to(self.device).float()
+		shaped_rewards = scale * exp_bonus + 5 * replay_data.rewards
+		return shaped_rewards
+
+	def update_reward_model(self, n_epochs):
+		for _ in range(n_epochs):
+			segment0, segment1, preference = next(self.dataset_iterator)
+			reward_model_losses = self.reward_model.update_all_heads(segment0, segment1, preference)
+		self.logger.record("train/reward_model_loss", np.mean(reward_model_losses))
+
+	def update_exploration_model(self, replay_data):
+		state = replay_data.observations
+		exploration_loss = self.exploration_model.update(state)
+		self.logger.record("train/exploration_model_loss", exploration_loss)
 
 	def update_noise_critic(self, replay_data):
 		with th.no_grad():
