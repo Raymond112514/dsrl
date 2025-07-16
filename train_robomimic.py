@@ -228,7 +228,7 @@ def load_offline_data(model, offline_data_path, n_env):
 
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_can.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_lift.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)
