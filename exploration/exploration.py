@@ -9,9 +9,9 @@ class ExplorationModel(nn.Module):
     super(ExplorationModel, self).__init__()
     self.predictor = build_mlp(input_dim, hidden_dims, output_dim, init_method='xavier', trainable=True)
     self.target = build_mlp(input_dim, hidden_dims, output_dim, init_method='kaiming', trainable=False)
-    self.optimizer = torch.optim.Adam(self.predictor.parameters(), lr=1e-5)
+    self.optimizer = torch.optim.Adam(self.predictor.parameters(), lr=1e-6)
     self.obs_normalizer = RunningMeanStd((input_dim,))
-    self.score_mag = score_mag
+    self.score_mag = 1e6
     self.output_dim = output_dim
 
   def normalize(self, x):
@@ -33,7 +33,7 @@ class ExplorationModel(nn.Module):
     x = self.normalize(x)
     y_hat = self.predictor(x)
     y = self.target(x)
-    score = torch.norm(y_hat - y, dim=1)
+    score = torch.sqrt(torch.norm(y_hat - y, dim=1)) / self.output_dim
     score = score.detach().cpu().numpy()
     score = np.clip(score, -self.score_mag, self.score_mag)
     return score

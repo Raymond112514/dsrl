@@ -177,7 +177,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             if isinstance(self.observation_space, spaces.Dict):
                 self.replay_buffer_class = DictReplayBuffer
             else:
-                self.replay_buffer_class = ReplayBufferWithImage
+                self.replay_buffer_class = ReplayBuffer
 
         if self.replay_buffer is None:
             # Make a local copy as we should not pickle

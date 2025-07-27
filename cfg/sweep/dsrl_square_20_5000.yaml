@@ -1,0 +1,104 @@
+defaults:
+  - _self_
+hydra:
+  run:  
+    dir: ${logdir}
+
+name: robomimic_square_dsrl_${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
+logdir: ${log_dir}/robomimic-dsrl/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
+base_policy_path: ./dppo/log/robomimic-pretrain/square_worse_20_all/state_5000.pt #./dppo/log/robomimic-pretrain/square_pre_diffusion_mlp_ta4_td100_ddim-100steps/square_better/checkpoint/state_3000.pt
+offline_data_path: ./dppo/log/robomimic/square_train_offline.npz
+normalization_path: ./dppo/log/robomimic/${env_name}/normalization.npz
+dppo_path: ./dppo
+
+critic_type: dsrl_na
+
+seed: 1
+device: cuda:0
+use_wandb: True
+env_name: square
+log_dir: ./logs 
+obs_dim: 23
+action_dim: 7
+cond_steps: 1
+act_steps: 4
+load_offline_data: True
+deterministic_eval: False
+
+eval_interval: 80000
+num_evals: 200
+save_model_interval: 1000000
+save_replay_buffer: False
+
+env:
+  n_envs:  4
+  name: ${env_name}
+  max_episode_steps: 400
+  reset_at_iteration: False
+  save_video: False
+  best_reward_threshold_for_success: 1 
+  reward_offset: 1
+  wrappers:
+    robomimic_lowdim:
+      normalization_path: ${normalization_path}
+      low_dim_keys: ['robot0_eef_pos',
+                    'robot0_eef_quat',
+                    'robot0_gripper_qpos',
+                    'object'] # same order of preprocessed observations
+    multi_step:
+      n_obs_steps: ${cond_steps}
+      n_action_steps: ${act_steps}
+      max_episode_steps: ${env.max_episode_steps}
+      reset_within_step: True
+
+wandb:
+  project: dsrl_square_sweep
+  run: ${now:%H-%M-%S}_${name}
+  group: robomimic-square
+
+train:
+  tau: 0.005 #Target update rate
+  actor_lr: 3e-4
+  batch_size: 256
+  train_freq: 1 #Update model after this many environment steps
+  utd: 20
+  activation: tanh
+  use_layer_norm: True
+  layer_size: 2048
+  num_layers: 3
+  discount: 0.999
+  ent_coef: -1
+  target_ent: 0.0
+  init_rollouts: 20 #Number of rollouts of standard diffusion policy to collect for replay buffer before training starts
+  actor_gradient_steps: -1 #If > 0, at every update, this many gradient steps will be taken on the actor (otherwise takes utd many)
+  offline_mix_ratio: 0 #If > 0, this ratio of each batch will be sampled from the initial rollout data
+  n_critics: 2 #Number of critic Q networks
+  action_magnitude: 1.5 #Maximum action magnitude in noise action space
+  critic_backup_combine_type: min
+  action_norm_regularization: 0
+  noise_critic_grad_steps: 10 # if noise_critic_intersperse False, total number of gradient steps to take when fitting noise critic every time train is called, otherwise total number of steps to take per UTD loop
+
+model:
+  _target_: model.diffusion.diffusion_eval.DiffusionEval
+  ft_denoising_steps: 0
+  predict_epsilon: True
+  denoised_clip_value: 1.0
+  randn_clip_value: 3
+  network_path: ${base_policy_path}
+  network:
+    _target_: model.diffusion.mlp_diffusion.DiffusionMLP
+    time_dim: 32
+    mlp_dims: [1024, 1024, 1024]
+    cond_mlp_dims: [512, 64]
+    residual_style: True
+    cond_dim: ${eval:'${obs_dim} * ${cond_steps}'}
+    horizon_steps: ${act_steps}
+    action_dim: ${action_dim}
+  horizon_steps: ${act_steps}
+  obs_dim: ${obs_dim}
+  action_dim: ${action_dim}
+  denoising_steps: 100
+  device: ${device}
+  use_ddim: True
+  ddim_steps: 8
+  our_finetune: True

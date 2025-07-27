@@ -24,6 +24,8 @@ OmegaConf.register_new_resolver("round_down", math.floor)
 
 base_path = os.path.dirname(os.path.abspath(__file__))
 
+OBS_DIMS = {"lift": 19, "can": 23, "square": 23}
+
 class CustomWandbCallback(BaseCallback):
 	def __init__(self, 
 		action_chunk=4, 
@@ -226,7 +228,7 @@ def load_offline_data(model, offline_data_path, n_env):
 	model.replay_buffer.final_offline_step()
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_can.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_square.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)
@@ -250,7 +252,7 @@ def main(cfg: OmegaConf):
 
 	num_env = cfg.env.n_envs
 	def make_env(shaped_rewards):
-		env = make_robomimic_env_image(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path, shaped_rewards=shaped_rewards)
+		env = make_robomimic_env_image(env=cfg.env_name, normalization_path=cfg.normalization_path, low_dim_keys=cfg.env.wrappers.robomimic_lowdim.low_dim_keys, dppo_path=cfg.dppo_path, shaped_rewards=shaped_rewards, obs_dim=OBS_DIMS[cfg.env_name])
 		env = ObservationWrapper(env, reward_offset=cfg.env.reward_offset)
 		wrapper = ActionChunkWrapper(env, action_mag=cfg.train.action_magnitude, max_episode_steps=cfg.env.max_episode_steps)
 		return wrapper
@@ -336,6 +338,7 @@ def main(cfg: OmegaConf):
 			diffusion_act_dim=(chunk_len, act_dim),
 			diffusion_critic_grad_steps=cfg.train.noise_critic_grad_steps,
 			critic_backup_combine_type=cfg.train.critic_backup_combine_type,
+			env_name=cfg.env_name
 		)
 
 	# Set up checkpoint callback to save models periodically
@@ -382,7 +385,6 @@ def main(cfg: OmegaConf):
 		logging_callback.set_timesteps(cfg.train.init_rollouts * cfg.env.max_episode_steps * num_env)
 		for i in range(5):
 			model.sample_preference(100)
-		print(model.preference_buffer[0])
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent

@@ -304,11 +304,11 @@ class ReplayBuffer(BaseBuffer):
         self.rewards[self.pos] = np.array(reward)
         self.dones[self.pos] = np.array(done)
         
-        print(f"obs shape: {np.array(obs).shape}")
-        print(f"next_obs shape: {np.array(next_obs).shape}")
-        print(f"action shape: {np.array(action).shape}")
-        print(f"reward shape: {np.array(reward).shape}")
-        print(f"done shape: {np.array(done).shape}")
+        #print(f"obs shape: {np.array(obs).shape}")
+        #print(f"next_obs shape: {np.array(next_obs).shape}")
+        #print(f"action shape: {np.array(action).shape}")
+        #print(f"reward shape: {np.array(reward).shape}")
+        #print(f"done shape: {np.array(done).shape}")
 
         if self.handle_timeout_termination:
             self.timeouts[self.pos] = np.array([info.get("TimeLimit.truncated", False) for info in infos])
@@ -350,7 +350,7 @@ class ReplayBuffer(BaseBuffer):
             next_obs = self._normalize_obs(self.next_observations[batch_inds, env_indices, :], env)
 
         # Get images
-        images = self.images[batch_inds, env_indices, :]
+        #images = 0
 
         if self.use_noise_actions:
             data = (
@@ -362,7 +362,7 @@ class ReplayBuffer(BaseBuffer):
                 (self.dones[batch_inds, env_indices] * (1 - self.timeouts[batch_inds, env_indices])).reshape(-1, 1),
                 self._normalize_reward(self.rewards[batch_inds, env_indices].reshape(-1, 1), env),
                 self.noise_actions[batch_inds, env_indices, :],
-                images,
+                #images,
             )
         else:
             data = (
@@ -373,7 +373,7 @@ class ReplayBuffer(BaseBuffer):
                 # deactivated by default (timeouts is initialized as an array of False)
                 (self.dones[batch_inds, env_indices] * (1 - self.timeouts[batch_inds, env_indices])).reshape(-1, 1),
                 self._normalize_reward(self.rewards[batch_inds, env_indices].reshape(-1, 1), env),
-                images,
+                #images,
             )
         return ReplayBufferSamples(*tuple(map(self.to_torch, data)))
 
@@ -1031,8 +1031,11 @@ class ReplayBufferWithImage(BaseBuffer):
             self.timeouts[self.pos] = np.array([info.get("TimeLimit.truncated", False) for info in infos])
 
         # Store images from infos
-        images = np.array([info["image"] for info in infos])
-        self.images[self.pos] = images
+        try:
+            images = np.array([info["image"] for info in infos])
+            self.images[self.pos] = images
+        except Exception:
+            pass
 
         self.pos += 1
         if self.pos == self.buffer_size:

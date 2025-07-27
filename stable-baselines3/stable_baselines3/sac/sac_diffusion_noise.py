@@ -23,8 +23,8 @@ sys.path.append("/global/home/users/r112358/dsrl/preference")
 from reward_model import RewardModel
 from preference_model import VLMPreferenceModel
 from buffer import PreferenceBuffer
-from in_context_prompts import CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
-from task_descriptions import CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
+from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
+from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
 
 sys.path.append("/global/home/users/r112358/dsrl/exploration")
 from exploration import ExplorationModel
@@ -33,11 +33,24 @@ import itertools
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
-def print_red(text):
-    print(f"\033[91m{text}\033[0m")
-    
 def print_green(text):
-		print(f"\033[92m{text}\033[0m")
+    print(f"\033[91m{text}\033[0m")
+
+EXAMPLE_RESPONSES = {
+	"lift": LIFT_EXAMPLE_RESPONSE,
+	"can": CAN_EXAMPLE_RESPONSE,
+	"square": SQUARE_EXAMPLE_RESPONSE
+}
+TASK_DESCRIPTIONS = {
+	"lift": LIFT_TASK_DESCRIPTION,
+	"can": CAN_TASK_DESCRIPTION,
+	"square": SQUARE_TASK_DESCRIPTION
+}
+OBS_DIMS = {
+	"lift": 19,
+	"can": 23,
+        "square": 23, "antmaze": 31
+}
 
 class SACDiffusionNoise(OffPolicyAlgorithm):
 	"""
@@ -144,7 +157,11 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		diffusion_policy=None,
 		diffusion_act_dim=None,
 		diffusion_critic_grad_steps: int = 1,
-		critic_backup_combine_type='min'
+		critic_backup_combine_type='min',
+		env_name=None,
+		label_type=None,
+		reward_model_update_freq=None,
+		exploration_model_update_freq=10
 	):
 		super().__init__(
 			policy,
@@ -190,20 +207,25 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.critic_backup_combine_type = critic_backup_combine_type
 
 		## Reward Model
-		self.reward_model = RewardModel().to(self.device)
-		#self.reward_model.load("/global/home/users/r112358/dsrl/preference/weights/square_state.pth")
-		self.reward_model.eval()
-		self.preference_model = VLMPreferenceModel(example_response=CAN_EXAMPLE_RESPONSE, 
-                                               example_frames_path=["/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_1.png",
-                                                                    "/global/home/users/r112358/dsrl/preference/in_context_examples/can/example_2.png"],
-                                               task_description=CAN_TASK_DESCRIPTION)
-		print_green(f"Loaded reward model, the task is {CAN_TASK_DESCRIPTION}, using gpu {self.device}")
-		self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(23, ), dtype=np.float32)
-		self.dataset_iterator = itertools.cycle(self.preference_buffer)
+		if env_name in EXAMPLE_RESPONSES.keys():
+			self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
+			self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
+                                               example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png",
+                                                                    f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"],
+                                               task_description=TASK_DESCRIPTIONS[env_name])
+			print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
+			print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
+			self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
+			self.dataset_iterator = itertools.cycle(self.preference_buffer)
 		self.num_calls = 0
+		self.label_type = label_type
+		assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
 
 		## Exploration Model
-		self.exploration_model = ExplorationModel(input_dim=23, hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
+		if env_name is not None:
+			self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
+			self.reward_model_update_freq = reward_model_update_freq
+			self.exploration_model_update_freq = exploration_model_update_freq
 
 		if _init_setup_model:
 			self._setup_model()
@@ -325,7 +347,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 					next_q_values = th.mean(next_q_values, dim=1, keepdim=True)
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
-				# td error + entropy term
+                                # td error + entropy term
 				shaped_rewards = self.label_rewards(replay_data, threshold=0.1)
     
 				target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
@@ -381,20 +403,23 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self._n_updates += gradient_steps
   
 		## Generate Preference Data
-		if self.num_timesteps % 500 == 0 and self.num_calls < 15000:
+		if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % 500 == 0 and self.num_calls < 10000:
 			self.sample_preference(100)
   
 		## Update Reward Model
-		if self.num_timesteps % 1000 == 0 and len(self.preference_buffer) >= 100:
+		if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % self.reward_model_update_freq == 0 and len(self.preference_buffer) >= 100:
+			print(f"Updating reward model")
 			self.update_reward_model(n_epochs=4)
 
 		## Update Exploration Model
-		if self.num_timesteps % 200 == 0:
+		if self.label_type in ["rnd_bonus"] and self.num_timesteps % self.exploration_model_update_freq == 0:
+			print(f"Updating exploration model")
 			self.update_exploration_model(replay_data)
    
 		## Save Model
 		if self.num_timesteps % 1000 == 0:
 			print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
+			print(f"Rewards: {shaped_rewards}")
 			#self.reward_model.save("pretrained_square_trained_reward_model.pth")
    
 		self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
@@ -417,15 +442,42 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.num_calls += n_samples
 
 	def label_rewards(self, replay_data, threshold):
+		if self.label_type == "no":
+			return self.dont_label_rewards(replay_data)
+		elif self.label_type == "vlm_rewards":
+			return self.label_rewards_with_vlm_rewards(replay_data)
+		elif self.label_type == "rnd_bonus":
+			return self.label_rewards_with_rnd_bonus(replay_data)
+		elif self.label_type == "gated_rnd_bonus":
+			return self.label_rewards_with_gated_rnd_bonus(replay_data, threshold=threshold)
+		else:
+			return None
+
+	def dont_label_rewards(self, replay_data):
+		return 1 * replay_data.rewards
+
+	def label_rewards_with_vlm_rewards(self, replay_data):
+		state = replay_data.observations
+		rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
+		rewards_est = torch.from_numpy(rewards_est).unsqueeze(-1).to(self.device).float()
+		shaped_rewards = rewards_est + 1 * replay_data.rewards
+		return shaped_rewards
+
+	def label_rewards_with_rnd_bonus(self, replay_data):
+		state = replay_data.observations
+		exp_bonus = self.exploration_model.get_score(state)
+		exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
+		shaped_rewards = exp_bonus + 1 * replay_data.rewards 
+		return shaped_rewards
+
+	def label_rewards_with_gated_rnd_bonus(self, replay_data, threshold):
 		state = replay_data.observations
 		rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
 		exp_bonus = self.exploration_model.get_score(state)
-		#mask = rewards_est > threshold
-		scale = (rewards_est + 1) / 2
-		scale = torch.from_numpy(scale).unsqueeze(-1).to(self.device).float()
+		mask = rewards_est > threshold
 		exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
-		#mask = torch.from_numpy(mask).unsqueeze(-1).to(self.device).float()
-		shaped_rewards = scale * exp_bonus + 5 * replay_data.rewards
+		mask = torch.from_numpy(mask).unsqueeze(-1).to(self.device).float()
+		shaped_rewards = mask * exp_bonus + 1 * replay_data.rewards
 		return shaped_rewards
 
 	def update_reward_model(self, n_epochs):

@@ -32,6 +32,7 @@ class RobomimicImageWrapper(gym.Env):
         init_state=None,
         render_hw=(256, 256),
         render_camera_name="agentview",
+        obs_dim=23,
     ):
         self.env = env
         self.init_state = init_state
@@ -64,7 +65,7 @@ class RobomimicImageWrapper(gym.Env):
         self.obs_keys = low_dim_keys + image_keys
         self.observation_space = spaces.Dict({
             "rgb": spaces.Box(low=0, high=255, shape=(256, 128, 3), dtype=np.uint8),
-            "state": spaces.Box(low=-1, high=1, shape=(23,), dtype=np.float32),
+            "state": spaces.Box(low=-1, high=1, shape=(obs_dim,), dtype=np.float32),
         })
         # for key, value in shape_meta['obs'].items():
         #     shape = value['shape']
@@ -118,7 +119,9 @@ class RobomimicImageWrapper(gym.Env):
                     obs["state"] = np.concatenate([obs["state"], raw_obs[key]], axis=-1)
         if self.normalize:
             obs["state"] = self.normalize_obs(obs["state"])
-        obs["rgb"] *= 255  # [0, 1] -> [0, 255], in float64
+        #import imageio
+        #imageio.imsave("im3.png", obs['rgb'])
+        #obs["rgb"] *= 255  # [0, 1] -> [0, 255], in float64
         return obs
 
     def seed(self, seed=None):

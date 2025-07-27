@@ -6,8 +6,8 @@ hydra:
 _target_: agent.pretrain.train_diffusion_agent.TrainDiffusionAgent
 
 name: ${env}_pre_diffusion_mlp_ta${horizon_steps}_td${denoising_steps}_ddim-100steps
-logdir: ${oc.env:DPPO_LOG_DIR}/robomimic-pretrain/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
-train_dataset_path: ${oc.env:DPPO_DATA_DIR}/robomimic/${env}/train.npz
+logdir: ${oc.env:DPPO_LOG_DIR}/robomimic-pretrain/${name}_worse_20/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
+train_dataset_path: ${oc.env:DPPO_DATA_DIR}/robomimic/${env}/square_worse_20.npz
 
 seed: 44
 device: cuda:0
@@ -24,7 +24,7 @@ wandb:
   run: ${now:%H-%M-%S}_${name}
 
 train:
-  n_epochs: 3000
+  n_epochs: 5000
   batch_size: 256
   learning_rate: 1e-4
   weight_decay: 1e-6

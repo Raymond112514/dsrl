@@ -6,15 +6,16 @@ import numpy as np
 class RewardModel(nn.Module):
     def __init__(self, 
                  num_heads=3,
+                 obs_dim=23,
                  learning_rate=1e-4, 
                  device="cuda:0"):
         super().__init__()
         self.num_heads = num_heads
-        self.reward_nets = self.build_mlp_reward_model().to(device)
+        self.reward_nets = self.build_mlp_reward_model(obs_dim=obs_dim).to(device)
         self.optimizer = [torch.optim.Adam(self.reward_nets[i].parameters(), lr=learning_rate) for i in range(self.num_heads)]
         self.device = device
 
-    def build_mlp_reward_model(self, obs_dim=23, hidden_dims=[512, 256, 128], num_heads=3):
+    def build_mlp_reward_model(self, obs_dim=19, hidden_dims=[512, 256, 128], num_heads=3):
         layers = []
         for i in range(len(hidden_dims)):
             if i == 0:

@@ -46,6 +46,7 @@ class StitchedSequenceDataset(torch.utils.data.Dataset):
         use_img=False,
         device="cuda:0",
     ):
+        print(dataset_path)
         assert (
             img_cond_steps <= cond_steps
         ), "consider using more cond_steps than img_cond_steps"

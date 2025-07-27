@@ -55,7 +55,7 @@ def make_robomimic_env(render=False, env='square', normalization_path=None, low_
 		env = wrapper_dict[wrapper](env, **args)
 	return env
 
-def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys=None, dppo_path=None, shaped_rewards=False):
+def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys=None, dppo_path=None, shaped_rewards=False, obs_dim=23):
   shape_meta = {
     "obs": {
         "agentview_image": {
@@ -86,7 +86,8 @@ def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys
 			'low_dim_keys': low_dim_keys,
 			'image_keys': ['agentview_image', 'robot0_eye_in_hand_image'],
 			'shape_meta': shape_meta,
-			'render_camera_name': ['agentview', 'robot0_eye_in_hand']
+			'render_camera_name': ['agentview', 'robot0_eye_in_hand'],
+                        'obs_dim': obs_dim
 		},
 	})
   obs_modality_dict = {
@@ -115,10 +116,14 @@ def make_robomimic_env_image(env='square', normalization_path=None, low_dim_keys
       render=False,
       render_offscreen=True,
       use_image_obs=True,
-  )
+      )
   env.env.hard_reset = False
   for wrapper, args in wrappers.items():
       env = wrapper_dict[wrapper](env, **args)
+  obs = env.reset()
+  #import imageio
+  #print(obs)
+  #imageio.imsave("im2.png", obs['rgb'])
   return env
 
 class ObservationWrapper(gym.Env):
@@ -321,6 +326,8 @@ class ImageObservationWrapper(VecEnvWrapper):
 		obs = self.venv.reset()
 		state = obs['state']
 		image = obs['image'] if 'image' in obs else obs.get('rgb', None)
+		#import imageio
+		#imageio.imsave("im.png", image[0])
 		info = [ {'image': image[i]} for i in range(self.num_envs) ]
 		return state, info
 
