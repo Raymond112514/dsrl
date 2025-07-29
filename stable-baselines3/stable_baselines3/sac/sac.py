@@ -23,10 +23,6 @@ from buffer import PreferenceBuffer
 from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
 from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
 
-sys.path.append("/global/home/users/r112358/dsrl/exploration")
-from exploration import ExplorationModel
-import torch
-import itertools
 
 EXAMPLE_RESPONSES = {
 	"lift": LIFT_EXAMPLE_RESPONSE,
@@ -150,7 +146,7 @@ class SAC(OffPolicyAlgorithm):
         actor_gradient_steps: int = -1,
         action_norm_regularization: float = 0.0,
         env_name=None,
-        label_type=None,
+        label_type="no",
         reward_model_update_freq=None,
         exploration_model_update_freq=None
     ):
@@ -193,23 +189,23 @@ class SAC(OffPolicyAlgorithm):
         self.action_norm_regularization = action_norm_regularization
         
         ## Reward Model
-        self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
-        self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
-                example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png", 
-                    f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"], 
-                task_description=TASK_DESCRIPTIONS[env_name])
-        print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
-        print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
-        self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
-        self.dataset_iterator = itertools.cycle(self.preference_buffer)
-        self.num_calls = 0
+        #self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
+        #self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
+        #        example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png", 
+        #            f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"], 
+        #        task_description=TASK_DESCRIPTIONS[env_name])
+        #print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
+        #print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
+        #self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
+        #self.dataset_iterator = itertools.cycle(self.preference_buffer)
+        #self.num_calls = 0
         self.label_type = label_type
-        assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
+        #assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
         
         ## Exploration Model
-        self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
-        self.reward_model_update_freq = reward_model_update_freq
-        self.exploration_model_update_freq = exploration_model_update_freq
+        #self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
+        #self.reward_model_update_freq = reward_model_update_freq
+        #self.exploration_model_update_freq = exploration_model_update_freq
 
         if _init_setup_model:
             self._setup_model()
@@ -354,21 +350,21 @@ class SAC(OffPolicyAlgorithm):
                 # Copy running stats, see GH issue #996
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
 
-            if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % 500 == 0 and self.num_calls < 10000:
-                self.sample_preference(100)
+            #if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % 500 == 0 and self.num_calls < 10000:
+            #    self.sample_preference(100)
 
             ## Update Reward Model
-            if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % self.reward_model_update_freq == 0 and len(self.preference_buffer) >= 100:
-                self.update_reward_model(n_epochs=4)
+            #if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % self.reward_model_update_freq == 0 and len(self.preference_buffer) >= 100:
+            #    self.update_reward_model(n_epochs=4)
                 
             ## Update Exploration Model
-            if self.label_type in ["rnd_bonus"] and self.num_timesteps % self.exploration_model_update_freq == 0:
-                print(f"Updating exploration model")
-                self.update_exploration_model(replay_data)
+            #if self.label_type in ["rnd_bonus"] and self.num_timesteps % self.exploration_model_update_freq == 0:
+            #    print(f"Updating exploration model")
+            #    self.update_exploration_model(replay_data)
                 
             ## Save Model
-            if self.num_timesteps % 1000 == 0:
-                print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
+            #if self.num_timesteps % 1000 == 0:
+            #    print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
 
         self._n_updates += gradient_steps
 
@@ -470,3 +466,44 @@ class SAC(OffPolicyAlgorithm):
         else:
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
+
+    def update_critic(self, gradient_steps: int, batch_size: int = 64) -> tuple[float, float, float]:
+        self.policy.set_training_mode(True)
+        #self._update_learning_rate([self.critic.optimizer])
+
+        critic_losses = []
+        target_q_values_list = []
+        predicted_q_values_list = []
+
+        for gradient_step in range(gradient_steps):
+            replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)
+
+            with th.no_grad():
+                action_shape = self.env.action_space.shape[0]
+                next_actions = th.randn(batch_size, action_shape, device=self.device)
+                next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
+                next_q_values, _ = th.min(next_q_values, dim=1, keepdim=True)
+                target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+
+            current_q_values = self.critic(replay_data.observations, replay_data.actions)
+
+            critic_loss = 0.5 * sum(F.mse_loss(current_q, target_q_values) for current_q in current_q_values)
+            assert isinstance(critic_loss, th.Tensor)
+            critic_losses.append(critic_loss.item())
+
+            # Store target and predicted Q values for averaging
+            target_q_values_list.append(target_q_values.mean().item())
+            # Take the mean across all critics for predicted Q values
+            predicted_q_values = th.cat(current_q_values, dim=1).mean(dim=1, keepdim=True)
+            predicted_q_values_list.append(predicted_q_values.mean().item())
+
+            self.critic.optimizer.zero_grad()
+            critic_loss.backward()
+            self.critic.optimizer.step()
+
+            if gradient_step % self.target_update_interval == 0:
+                polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
+                polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
+
+        self._n_updates += gradient_steps
+        return np.mean(critic_losses), np.mean(target_q_values_list), np.mean(predicted_q_values_list)
