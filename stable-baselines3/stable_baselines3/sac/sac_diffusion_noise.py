@@ -26,8 +26,8 @@ from buffer import PreferenceBuffer
 from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
 from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
 
-sys.path.append("/global/home/users/r112358/dsrl/exploration")
-from exploration import ExplorationModel
+#sys.path.append("/global/home/users/r112358/dsrl/exploration")
+#from exploration import ExplorationModel
 
 import itertools
 
@@ -222,10 +222,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
 
 		## Exploration Model
-		if env_name is not None:
-			self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
-			self.reward_model_update_freq = reward_model_update_freq
-			self.exploration_model_update_freq = exploration_model_update_freq
+		#if env_name is not None:
+		#	self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
+		#	self.reward_model_update_freq = reward_model_update_freq
+		#	self.exploration_model_update_freq = exploration_model_update_freq
 
 		if _init_setup_model:
 			self._setup_model()

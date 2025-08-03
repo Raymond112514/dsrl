@@ -318,18 +318,14 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 ## imfeat: self.im_tokens
 ## task: self.task_embed
 
-	def step_rand(self, use_guidance=False):
-		guidance_func = self.q_guidance if use_guidance else None
-		guidance_weight = self.guidance_weight if use_guidance else 0.0
-		action_diffusion = self.agent.get_actions(
-			imgs=self.imgs, 
-			obs=self.proprio, 
-			imfeat=self.im_tokens, 
-			task=self.task_embed,
-			use_guidance=use_guidance,
-			guidance_func=guidance_func,
-			guidance_weight=guidance_weight
-		).detach().cpu().numpy()
+	def step_rand(self, q_func):
+		#guidance_func = self.q_guidance if use_guidance else None
+		#guidance_weight = self.guidance_weight if use_guidance else 0.0
+		if q_func is not None:
+			action_diffusion = self.agent.get_actions_with_filter(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8).detach().cpu().numpy()
+		else:
+			action_diffusion = self.agent.get_actions(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
+
 		if self.action_mode == 'standard':
 			if self.action_horizon == 1:
 				action_diffusion = action_diffusion[:,0]

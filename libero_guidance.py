@@ -41,13 +41,11 @@ import robomimic.utils.tensor_utils as TensorUtils
 from libero.lifelong.utils import *
 from torchvision import transforms
 
-MAX_STEPS = 300/20
-
 def print_green(text):
     print(f'\033[92m{text}\033[0m')
 
 class QGuidance:
-		## obs: (B, 1024), action: (B, 70), grad: (B, 70)
+    ## obs: (B, 1024), action: (B, 70), grad: (B, 70)
     def __init__(self, critic):
         self.critic = critic
 
@@ -75,7 +73,7 @@ class QGuidance:
             act_grad[i] = torch.autograd.grad(outputs=q_val, inputs=action_grad)[0]
         return act_grad.detach()
 
-def collect_rollouts(model, env, num_rollouts, max_steps, use_guidance, log_data):
+def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
     success = []
     act_chunk = None
     for i in range(num_rollouts):
@@ -84,7 +82,7 @@ def collect_rollouts(model, env, num_rollouts, max_steps, use_guidance, log_data
         count = 0
         reward_total = None
         for _ in range(max_steps):
-            next_obs, reward, done, info, action_diffusion = env.step_rand(use_guidance)
+            next_obs, reward, done, info, action_diffusion = env.step_rand(q_func)
             if act_chunk is None:
                 act_chunk = action_diffusion.shape[1]
             action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
@@ -104,6 +102,7 @@ def collect_rollouts(model, env, num_rollouts, max_steps, use_guidance, log_data
                 reward_total = reward
             else:
                 reward_total += reward
+
         success.append(np.mean(reward_total > -max_steps))
     if log_data:
         model.replay_buffer.final_offline_step()
@@ -124,7 +123,7 @@ def main(args):
             config=vars(args),
         )
 
-    MAX_STEPS = int(args.max_episode_steps / args.act_play)
+    MAX_STEPS = int(args.max_episode_steps / 4)
 
     num_env = args.num_env
     with open('libero_cfg', 'rb') as f:
@@ -161,6 +160,7 @@ def main(args):
     obs_modality = cfg.data.obs.modality
     ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
+    print(f"Number of env: {num_env}")
     env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
     env = DiffusionPolicyEnvWrapper(env, 
         cfg=cfg, 
@@ -250,32 +250,31 @@ def main(args):
     )
     eval_env.seed(args.seed + num_env + 1)
     print(f"loaded eval_env")
-
+    MAX_STEPS = 30
+    num_rollouts = 50
+    success_rate = collect_rollouts(model, eval_env, num_rollouts, MAX_STEPS, q_func=None, log_data=False)
+    if args.use_wandb:
+        wandb.log({'eval/base_success_rate': success_rate})
 
     ## Collect rollouts
-    num_rollouts = 5
+    num_rollouts = 1
+    MAX_STEPS = int(300 / 10)
     for step in range(10000):
-        success_rate = collect_rollouts(model, env, num_rollouts, MAX_STEPS, use_guidance=True, log_data=True)
-        critic_loss, target_q, predicted_q = model.update_critic(gradient_steps=20, batch_size=args.batch_size)
+        success_rate = collect_rollouts(model, env, num_rollouts, MAX_STEPS, q_func=model.critic, log_data=True)
+        critic_loss, target_q, predicted_q = model.update_critic(gradient_steps=args.critic_utd, batch_size=args.batch_size)
         if args.use_wandb:
             wandb.log({
                 "train/critic_loss": critic_loss,
                 "train/target_q": target_q,
-                "train/predicted_q": predicted_q
+                "train/predicted_q": predicted_q,
+                "step": step
             })
         
-        if step % 100 == 0:
-            q_guidance = QGuidance(critic)
-            guidance_weights = [0.01, 0.05, 0.1, 0.15, 0.2]
-            performance = []
-            for i in range(len(guidance_weights)):
-                w = guidance_weights[i]
-                eval_env.add_diffusion_guidance(q_guidance, w)
-                num_rollouts = 10
-                success_rate = collect_rollouts(model, eval_env, num_rollouts, MAX_STEPS, use_guidance=True, log_data=False)
+        if step % 10 == 0:
+                num_rollouts = 50
+                success_rate = collect_rollouts(model, eval_env, num_rollouts, MAX_STEPS, q_func=model.critic, log_data=False)
                 if args.use_wandb:
-                    wandb.log({f"eval/success_rate_guidance_{w}": success_rate})
-                performance.append(success_rate)
+                    wandb.log({f"eval/success_rate_guidance": success_rate, "step": step})
     
     if args.use_wandb:
         wandb.finish()
@@ -315,7 +314,9 @@ def parse_args():
     parser.add_argument("--offline_mix_ratio", type=float, default=-1, help="Offline mix ratio")
     parser.add_argument("--action_norm_regularization", type=float, default=0.0, help="Action norm regularization")
     parser.add_argument("--logdir", type=str, default="./logs/libero_guidance/", help="Log directory")
-    
+    parser.add_argument("--critic_utd", type=int, default=1000)
+    parser.add_argument("--use_guidance", type=bool, default=False)
+
     args = parser.parse_args()
     return args
 
