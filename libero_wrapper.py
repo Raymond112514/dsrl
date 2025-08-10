@@ -322,7 +322,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		#guidance_func = self.q_guidance if use_guidance else None
 		#guidance_weight = self.guidance_weight if use_guidance else 0.0
 		if q_func is not None:
-			action_diffusion = self.agent.get_actions_with_filter(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8).detach().cpu().numpy()
+			action_diffusion, _ = self.agent.get_actions_with_filter(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8)
+			action_diffusion = action_diffusion.detach().cpu().numpy()
 		else:
 			action_diffusion = self.agent.get_actions(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
 
@@ -336,27 +337,36 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 				action_diffusion = action_diffusion[:,:1]
 		self.venv.step_async(action_diffusion)
 		obs, reward, done, info = self.venv.step_wait()
-		obs, im_tokens = self.process_obs(obs)
+		obs, im_tokens, imgs, proprio = self.process_obs(obs)
 		self.im_tokens = im_tokens
 		reward = reward - 1
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		obs_out = self.obs
 		self.count += 1
+		for i in range(len(info)):
+			info[i]['im_tokens'] = im_tokens[i]
+			info[i]['imgs'] = {'cam0': imgs['cam0'][i][None, ...], 'cam1': imgs['cam1'][i][None, ...]}
+			info[i]['proprio'] = proprio[i]
 		return obs_out.detach().cpu().numpy(), reward, done, info, action_diffusion
 
 	def reset(self):
 		obs = self.env.reset()
 		self.frames = []
-		obs, im_tokens = self.process_obs(obs)
+		obs, im_tokens, imgs, proprio = self.process_obs(obs)
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
 		self.noise = torch.randn(self.obs.shape[0], 7*self.action_horizon, device=self.device, dtype=torch.float32)
+		info = [{} for i in range(len(obs))]
+		for i in range(len(info)):
+			info[i]['im_tokens'] = im_tokens[i]
+			info[i]['imgs'] = {'cam0': imgs['cam0'][i][None, ...], 'cam1': imgs['cam1'][i][None, ...]}
+			info[i]['proprio'] = proprio[i]
 		if self.noise_state:
 			obs_out = torch.cat((self.obs, self.noise), dim=1)
 		else:
 			obs_out = self.obs
 		self.count = 0
-		return obs_out.detach().cpu().numpy()
+		return obs_out.detach().cpu().numpy(), info
 	
 	def process_obs(self, obs):
 		new_obs = {}
@@ -372,10 +382,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.frames.append(frame)
 		imgs = self._proc_images(new_obs)
 		self.imgs = imgs
-		self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
+		proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
+		self.proprio = proprio
 		im_tokens = self.agent.get_imfeat(imgs)
 		imfeat = im_tokens.view(im_tokens.size(0), -1)
-		return imfeat, im_tokens
+		return imfeat, im_tokens, imgs, proprio
 
 	def _proc_images(self, img_dict, size=(128, 128)):
 		torch_imgs = dict()

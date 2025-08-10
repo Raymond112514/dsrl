@@ -44,40 +44,11 @@ from torchvision import transforms
 def print_green(text):
     print(f'\033[92m{text}\033[0m')
 
-class QGuidance:
-    ## obs: (B, 1024), action: (B, 70), grad: (B, 70)
-    def __init__(self, critic):
-        self.critic = critic
-
-    def _forward_grad(self, obs, action):
-        action_grad = torch.tensor(action.clone().detach(), requires_grad=True)
-        q_val = torch.mean(torch.cat(self.critic(obs, action_grad), dim=1), dim=1)
-        return q_val, action_grad
-
-    def get_grad_from_jacobian(self, obs, action):
-        def q_function(act):
-            q_val = torch.mean(torch.cat(self.critic(obs, act), dim=1), dim=1)
-            return q_val
-        jacobian = F.jacobian(q_function, action)
-        n, m = action.shape
-        act_grad = torch.zeros_like(action)
-        for i in range(n):
-            act_grad[i] = jacobian[i, i]
-        return act_grad.detach()
-    
-    def get_grad(self, obs, action):
-        n = action.shape[0]
-        act_grad = torch.zeros_like(action)
-        for i in range(n):
-            q_val, action_grad = self._forward_grad(obs[i][None], action[i][None])
-            act_grad[i] = torch.autograd.grad(outputs=q_val, inputs=action_grad)[0]
-        return act_grad.detach()
-
 def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
     success = []
     act_chunk = None
     for i in range(num_rollouts):
-        obs = env.reset()
+        obs, info = env.reset()
         done = np.zeros(obs.shape[0], dtype=bool)
         count = 0
         reward_total = None
@@ -86,7 +57,6 @@ def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
             if act_chunk is None:
                 act_chunk = action_diffusion.shape[1]
             action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
-            action_diffusion = model.policy.scale_action(action_diffusion)
             if log_data:
                 model.replay_buffer.add(
                         obs=obs,
