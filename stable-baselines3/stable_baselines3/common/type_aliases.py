@@ -59,8 +59,10 @@ class ReplayBufferSamplesWithImage(NamedTuple):
     next_observations: th.Tensor
     dones: th.Tensor
     rewards: th.Tensor
-    images: th.Tensor
-
+    im_tokens: th.Tensor
+    imgs_cam0: th.Tensor
+    imgs_cam1: th.Tensor
+    proprio: th.Tensor
 
 class DictReplayBufferSamples(NamedTuple):
     observations: TensorDict

@@ -973,12 +973,14 @@ class ReplayBufferWithImage(BaseBuffer):
         self.handle_timeout_termination = handle_timeout_termination
         self.timeouts = np.zeros((self.buffer_size, self.n_envs), dtype=np.float32)
 
-        # Add image buffer (assume image shape is (256, 128, 3) and dtype uint8)
-        self.images = np.zeros((self.buffer_size, self.n_envs, 256, 128, 3), dtype=np.uint8)
+        self.im_tokens = np.zeros((self.buffer_size, self.n_envs, 2, 512), dtype=np.float32)
+        self.imgs_cam0 = np.zeros((self.buffer_size, self.n_envs, 1, 3, 128, 128), dtype=np.uint8)
+        self.imgs_cam1 = np.zeros((self.buffer_size, self.n_envs, 1, 3, 128, 128), dtype=np.uint8)
+        self.proprio = np.zeros((self.buffer_size, self.n_envs, 9), dtype=np.float32)
 
         if psutil is not None:
             total_memory_usage: float = (
-                self.observations.nbytes + self.actions.nbytes + self.rewards.nbytes + self.dones.nbytes + self.images.nbytes
+                self.observations.nbytes + self.actions.nbytes + self.rewards.nbytes + self.dones.nbytes + self.im_tokens.nbytes + 2 * self.imgs_cam0.nbytes
             )
 
             if not optimize_memory_usage:
@@ -1001,6 +1003,10 @@ class ReplayBufferWithImage(BaseBuffer):
         reward: np.ndarray,
         done: np.ndarray,
         infos: list[dict[str, Any]],
+        im_tokens: Optional[np.ndarray] = None,
+        imgs_cam0: Optional[np.ndarray] = None,
+        imgs_cam1: Optional[np.ndarray] = None,
+        proprio: Optional[np.ndarray] = None,
         noise_action: Optional[np.ndarray] = None,
     ) -> None:
         # Reshape needed when using multiple envs with discrete observations
@@ -1030,12 +1036,14 @@ class ReplayBufferWithImage(BaseBuffer):
         if self.handle_timeout_termination:
             self.timeouts[self.pos] = np.array([info.get("TimeLimit.truncated", False) for info in infos])
 
-        # Store images from infos
-        try:
-            images = np.array([info["image"] for info in infos])
-            self.images[self.pos] = images
-        except Exception:
-            pass
+        if im_tokens is not None:
+            self.im_tokens[self.pos] = np.array(im_tokens)
+        if imgs_cam0 is not None:
+            self.imgs_cam0[self.pos] = np.array(imgs_cam0)
+        if imgs_cam1 is not None:
+            self.imgs_cam1[self.pos] = np.array(imgs_cam1)
+        if proprio is not None:
+            self.proprio[self.pos] = np.array(proprio)
 
         self.pos += 1
         if self.pos == self.buffer_size:
@@ -1073,8 +1081,10 @@ class ReplayBufferWithImage(BaseBuffer):
         else:
             next_obs = self._normalize_obs(self.next_observations[batch_inds, env_indices, :], env)
 
-        # Get images
-        images = self.images[batch_inds, env_indices, :]
+        im_tokens = self.im_tokens[batch_inds, env_indices, :]
+        imgs_cam0 = self.imgs_cam0[batch_inds, env_indices, :]
+        imgs_cam1 = self.imgs_cam1[batch_inds, env_indices, :]
+        proprio = self.proprio[batch_inds, env_indices, :]
 
         if self.use_noise_actions:
             data = (
@@ -1086,7 +1096,10 @@ class ReplayBufferWithImage(BaseBuffer):
                 (self.dones[batch_inds, env_indices] * (1 - self.timeouts[batch_inds, env_indices])).reshape(-1, 1),
                 self._normalize_reward(self.rewards[batch_inds, env_indices].reshape(-1, 1), env),
                 self.noise_actions[batch_inds, env_indices, :],
-                images,
+                im_tokens,
+                imgs_cam0,
+                imgs_cam1,
+                proprio,
             )
         else:
             data = (
@@ -1097,7 +1110,10 @@ class ReplayBufferWithImage(BaseBuffer):
                 # deactivated by default (timeouts is initialized as an array of False)
                 (self.dones[batch_inds, env_indices] * (1 - self.timeouts[batch_inds, env_indices])).reshape(-1, 1),
                 self._normalize_reward(self.rewards[batch_inds, env_indices].reshape(-1, 1), env),
-                images,
+                im_tokens,
+                imgs_cam0,
+                imgs_cam1,
+                proprio,
             )
         return ReplayBufferSamplesWithImage(*tuple(map(self.to_torch, data)))
 

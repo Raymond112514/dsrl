@@ -467,7 +467,7 @@ class SAC(OffPolicyAlgorithm):
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
 
-    def update_critic(self, gradient_steps: int, batch_size: int = 64) -> tuple[float, float, float]:
+    def update_critic(self, gradient_steps: int, batch_size: int = 64, mode="normal", q_func=None) -> tuple[float, float, float]:
         self.policy.set_training_mode(True)
         #self._update_learning_rate([self.critic.optimizer])
 
@@ -480,7 +480,19 @@ class SAC(OffPolicyAlgorithm):
 
             with th.no_grad():
                 action_shape = self.env.action_space.shape[0]
-                next_actions = th.randn(batch_size, action_shape, device=self.device)
+                if mode == "random":
+                    next_actions = th.randn(batch_size, action_shape, device=self.device)
+                elif mode == "normal":
+                    imgs = {'cam0': replay_data.imgs_cam0, 'cam1': replay_data.imgs_cam1}
+                    next_actions = self.env.sample_actions(imgs, proprio=replay_data.proprio, im_tokens=replay_data.im_tokens)
+                    next_actions = th.from_numpy(next_actions).to(self.device)
+                    next_actions = next_actions.view(batch_size, -1)
+                elif mode == "improve":
+                    assert q_func is not None
+                    imgs = {'cam0': replay_data.imgs_cam0, 'cam1': replay_data.imgs_cam1}
+                    next_actions = self.env.sample_actions(imgs, proprio=replay_data.proprio, im_tokens=replay_data.im_tokens, q_func=q_func)
+                    next_actions = th.from_numpy(next_actions).to(self.device)
+                    next_actions = next_actions.view(batch_size, -1)
                 next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
                 next_q_values, _ = th.min(next_q_values, dim=1, keepdim=True)
                 target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values

@@ -46,7 +46,6 @@ def print_green(text):
 
 def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
     success = []
-    act_chunk = None
     for i in range(num_rollouts):
         obs, info = env.reset()
         done = np.zeros(obs.shape[0], dtype=bool)
@@ -54,8 +53,10 @@ def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
         reward_total = None
         for _ in range(max_steps):
             next_obs, reward, done, info, action_diffusion = env.step_rand(q_func)
-            if act_chunk is None:
-                act_chunk = action_diffusion.shape[1]
+            im_tokens = torch.stack([info[j]['im_tokens'] for j in range(len(info))]).detach().cpu()
+            imgs_cam0 = torch.stack([info[j]['imgs']['cam0'][:, 0, :, :, :] for j in range(len(info))]).detach().cpu()
+            imgs_cam1 = torch.stack([info[j]['imgs']['cam1'][:, 0, :, :, :] for j in range(len(info))]).detach().cpu()
+            proprio = torch.stack([info[j]['proprio'] for j in range(len(info))]).detach().cpu()
             action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
             if log_data:
                 model.replay_buffer.add(
@@ -65,6 +66,10 @@ def collect_rollouts(model, env, num_rollouts, max_steps, q_func, log_data):
                         reward=reward,
                         done=done,
                         infos=info,
+                        im_tokens=im_tokens,
+                        imgs_cam0=imgs_cam0,
+                        imgs_cam1=imgs_cam1,
+                        proprio=proprio,
                     )
             obs = next_obs
             count += 1
@@ -181,7 +186,7 @@ def main(args):
         "MlpPolicy",
         env,
         learning_rate=args.actor_lr,
-        buffer_size=10000000,      
+        buffer_size=100000,      
         learning_starts=1,    
         batch_size=args.batch_size,
         tau=args.tau,            
@@ -230,8 +235,14 @@ def main(args):
     num_rollouts = 1
     MAX_STEPS = int(300 / 10)
     for step in range(10000):
-        success_rate = collect_rollouts(model, env, num_rollouts, MAX_STEPS, q_func=model.critic, log_data=True)
-        critic_loss, target_q, predicted_q = model.update_critic(gradient_steps=args.critic_utd, batch_size=args.batch_size)
+        mode = args.mode
+        print_green(mode)
+        if mode == "normal":
+            success_rate = collect_rollouts(model, env, num_rollouts, MAX_STEPS, q_func=None, log_data=True)
+            critic_loss, target_q, predicted_q = model.update_critic(gradient_steps=args.critic_utd, batch_size=args.batch_size, mode=mode)
+        else:
+            success_rate = collect_rollouts(model, env, num_rollouts, MAX_STEPS, q_func=model.critic, log_data=True)
+            critic_loss, target_q, predicted_q = model.update_critic(gradient_steps=args.critic_utd, batch_size=args.batch_size, mode=mode, q_func=model.critic)
         if args.use_wandb:
             wandb.log({
                 "train/critic_loss": critic_loss,
@@ -286,7 +297,7 @@ def parse_args():
     parser.add_argument("--logdir", type=str, default="./logs/libero_guidance/", help="Log directory")
     parser.add_argument("--critic_utd", type=int, default=1000)
     parser.add_argument("--use_guidance", type=bool, default=False)
-
+    parser.add_argument("--mode", type=str, default="normal")
     args = parser.parse_args()
     return args
 

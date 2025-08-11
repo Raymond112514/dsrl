@@ -319,8 +319,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 ## task: self.task_embed
 
 	def step_rand(self, q_func):
-		#guidance_func = self.q_guidance if use_guidance else None
-		#guidance_weight = self.guidance_weight if use_guidance else 0.0
 		if q_func is not None:
 			action_diffusion, _ = self.agent.get_actions_with_filter(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8)
 			action_diffusion = action_diffusion.detach().cpu().numpy()
@@ -348,6 +346,14 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			info[i]['imgs'] = {'cam0': imgs['cam0'][i][None, ...], 'cam1': imgs['cam1'][i][None, ...]}
 			info[i]['proprio'] = proprio[i]
 		return obs_out.detach().cpu().numpy(), reward, done, info, action_diffusion
+            
+	def sample_actions(self, imgs, proprio, im_tokens, q_func=None):
+		if q_func is not None:
+			action_diffusion, _ = self.agent.get_actions_with_filter(imgs=imgs, obs=proprio, imfeat=im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8)
+			action_diffusion = action_diffusion.detach().cpu().numpy()
+		else:
+			action_diffusion = self.agent.get_actions(imgs=imgs, obs=proprio, imfeat=im_tokens, task=self.task_embed).detach().cpu().numpy()
+		return action_diffusion
 
 	def reset(self):
 		obs = self.env.reset()
