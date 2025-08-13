@@ -15,30 +15,6 @@ from stable_baselines3.sac.policies import Actor, CnnPolicy, MlpPolicy, MultiInp
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
-import sys
-sys.path.append("/global/home/users/r112358/dsrl/preference")
-from reward_model import RewardModel
-from preference_model import VLMPreferenceModel
-from buffer import PreferenceBuffer
-from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
-from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
-
-
-EXAMPLE_RESPONSES = {
-	"lift": LIFT_EXAMPLE_RESPONSE,
-	"can": CAN_EXAMPLE_RESPONSE,
-	"square": SQUARE_EXAMPLE_RESPONSE
-}
-TASK_DESCRIPTIONS = {
-	"lift": LIFT_TASK_DESCRIPTION,
-	"can": CAN_TASK_DESCRIPTION,
-	"square": SQUARE_TASK_DESCRIPTION
-}
-OBS_DIMS = {
-	"lift": 19,
-	"can": 23,
-	"square": 23
-}
 
 def print_green(text):
     print(f"\033[91m{text}\033[0m")
@@ -188,24 +164,8 @@ class SAC(OffPolicyAlgorithm):
         self.actor_gradient_steps = actor_gradient_steps
         self.action_norm_regularization = action_norm_regularization
         
-        ## Reward Model
-        #self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
-        #self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
-        #        example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png", 
-        #            f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"], 
-        #        task_description=TASK_DESCRIPTIONS[env_name])
-        #print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
-        #print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
-        #self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
-        #self.dataset_iterator = itertools.cycle(self.preference_buffer)
         #self.num_calls = 0
         self.label_type = label_type
-        #assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
-        
-        ## Exploration Model
-        #self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
-        #self.reward_model_update_freq = reward_model_update_freq
-        #self.exploration_model_update_freq = exploration_model_update_freq
 
         if _init_setup_model:
             self._setup_model()
@@ -467,7 +427,7 @@ class SAC(OffPolicyAlgorithm):
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
 
-    def update_critic(self, gradient_steps: int, batch_size: int = 64, mode="normal", q_func=None) -> tuple[float, float, float]:
+    def update_critic(self, gradient_steps: int, batch_size: int = 64, mode="normal", q_func=None, reward_model=None) -> tuple[float, float, float]:
         self.policy.set_training_mode(True)
         #self._update_learning_rate([self.critic.optimizer])
 
@@ -495,7 +455,14 @@ class SAC(OffPolicyAlgorithm):
                     next_actions = next_actions.view(batch_size, -1)
                 next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
                 next_q_values, _ = th.min(next_q_values, dim=1, keepdim=True)
-                target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+
+                if reward_model is not None:
+                    rewards_est, _ = reward_model.get_rewards(replay_data.observations, batch_size=512)
+                    rewards_est = th.from_numpy(rewards_est).unsqueeze(-1).to(self.device).float()
+                    rewards = 5 * replay_data.rewards + rewards_est
+                else:
+                    rewards = replay_data.rewards
+                target_q_values = rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
             current_q_values = self.critic(replay_data.observations, replay_data.actions)
 

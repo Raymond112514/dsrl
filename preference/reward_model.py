@@ -2,40 +2,38 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
-
+from torchvision.models.resnet import ResNet
+from torchvision.models.resnet import BasicBlock
+      
 class RewardModel(nn.Module):
     def __init__(self, 
                  num_heads=3,
-                 obs_dim=23,
+                 obs_dim=1024,
+                 hidden_dim=256,
+                 n_layers=3,
                  learning_rate=1e-4, 
                  device="cuda:0"):
         super().__init__()
         self.num_heads = num_heads
-        self.reward_nets = self.build_mlp_reward_model(obs_dim=obs_dim).to(device)
+        self.reward_nets = nn.ModuleList([self.build_mlp_reward_model(obs_dim, hidden_dim, n_layers).to(device) for _ in range(self.num_heads)])
         self.optimizer = [torch.optim.Adam(self.reward_nets[i].parameters(), lr=learning_rate) for i in range(self.num_heads)]
         self.device = device
-
-    def build_mlp_reward_model(self, obs_dim=19, hidden_dims=[512, 256, 128], num_heads=3):
-        layers = []
-        for i in range(len(hidden_dims)):
-            if i == 0:
-                layers.append(nn.Linear(obs_dim, hidden_dims[i]))
-            else:
-                layers.append(nn.Linear(hidden_dims[i-1], hidden_dims[i]))
-            layers.append(nn.LayerNorm(hidden_dims[i]))
-            layers.append(nn.LeakyReLU(0.1))
-        layers.append(nn.Linear(hidden_dims[-1], 1))
-        layers.append(nn.Tanh())
-        model = nn.ModuleList([
-            nn.Sequential(*layers) for _ in range(num_heads)
-        ])
+    
+    def build_mlp_reward_model(self, obs_dim, hidden_dim, n_layers=2):
+        model = nn.Sequential(
+            nn.Linear(obs_dim, hidden_dim),
+            nn.ReLU(),
+            *[nn.Linear(hidden_dim, hidden_dim) for _ in range(n_layers-1)],
+            nn.Linear(hidden_dim, 1),
+            nn.Tanh()
+        )
         return model
-
+    
     def normalize(self, obs):
         if isinstance(obs, np.ndarray):
             obs = torch.from_numpy(obs)
         obs = obs.float()
-        obs = obs.to(self.device)
+        obs = obs.to(self.device)        
         return obs
 
     def forward(self, obs, idx=None):
@@ -47,11 +45,16 @@ class RewardModel(nn.Module):
         return rewards
     
     def bradley_terry_probability(self, obs0, obs1, idx=0):
+        batch_size, horizon, obs_dim = obs0.shape
+        obs0 = obs0.view(batch_size * horizon, obs_dim)
+        obs1 = obs1.view(batch_size * horizon, obs_dim)
         r0 = self.forward(obs0, idx)
         r1 = self.forward(obs1, idx)
-        logits = torch.stack([r0, r1], dim=1).squeeze(-1)
+        r0 = r0.view(batch_size, horizon).sum(dim=1)
+        r1 = r1.view(batch_size, horizon).sum(dim=1)
+        logits = torch.stack([r0, r1], dim=1)
         probs = F.softmax(logits, dim=1)
-        return probs[:, 1] 
+        return probs[:, 1]
     
     def compute_loss(self, obs0, obs1, preference, idx=0):
         obs0, obs1, preference = obs0.to(self.device), obs1.to(self.device), preference.to(self.device)
@@ -94,13 +97,3 @@ class RewardModel(nn.Module):
     
     def load(self, path):
         self.reward_nets.load_state_dict(torch.load(path))
-        
-if __name__ == "__main__":
-    reward_model = RewardModel(num_heads=3, learning_rate=1e-4, device="cuda:0")
-    reward_model.eval()
-    
-    obs0 = torch.randn(32, 128, 256, 3).to("cuda:0")
-    obs1 = torch.randn(32, 128, 256, 3).to("cuda:0")
-    preference = torch.randint(0, 2, (32, 1)).to("cuda:0")
-    loss = reward_model.update_head(obs0, obs1, preference)
-    print(loss)

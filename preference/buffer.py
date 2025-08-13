@@ -4,17 +4,17 @@ import pickle
 
 class PreferenceBuffer:
     PREFERENCE_MAP = {
-        "frame 1": 0,
-        "frame 2": 1,
+        "sequence 1": 0,
+        "sequence 2": 1,
         "indifferent": -1,
     }
 
     def __init__(self, 
                  max_size=100000,
-                 image_shape=(128, 256, 3),
+                 obs_shape=(6, 1024),
                  dtype=np.float32):
-        self.frame1 = np.empty((max_size, *image_shape), dtype=dtype)
-        self.frame2 = np.empty((max_size, *image_shape), dtype=dtype)
+        self.obs1 = np.empty((max_size, *obs_shape), dtype=dtype)
+        self.obs2 = np.empty((max_size, *obs_shape), dtype=dtype)
         self.preference = np.empty((max_size, 1), dtype=np.int64)
         self.size = 0 
         self.max_size = max_size
@@ -25,32 +25,33 @@ class PreferenceBuffer:
         return self.size
     
     def __getitem__(self, idx):
-        return self.frame1[idx], self.frame2[idx], self.preference[idx]
+        return self.obs1[idx], self.obs2[idx], self.preference[idx]
     
-    def add(self, frame1, frame2, preference):
-        self.frame1[self.add_ptr] = frame1
-        self.frame2[self.add_ptr] = frame2
+    def add(self, obs1, obs2, preference):
+        self.obs1[self.add_ptr] = obs1
+        self.obs2[self.add_ptr] = obs2
         self.preference[self.add_ptr] = self.get_preference(preference)
+        print(self.get_preference(preference))
         self.add_ptr = (self.add_ptr + 1) % self.max_size
         self.size = min(self.size + 1, self.max_size)
 
     def sample(self, batch_size, random=False):
         assert self.size > 0, "No data loaded in dataset."
         if random:
-            expert_indices = np.random.choice(self.size, batch_size, replace=False)
+            indices = np.random.choice(self.size, batch_size, replace=False)
         else:
-            expert_indices = [(self.sample_ptr + i) % self.size for i in range(batch_size)]
+            indices = [(self.sample_ptr + i) % self.size for i in range(batch_size)]
         self.sample_ptr = (self.sample_ptr + batch_size) % self.size
-        frame1 = torch.tensor(
-            self.frame1[expert_indices], dtype=torch.float32
-        ).permute(0, 3, 1, 2).div(255.0)
-        frame2 = torch.tensor(
-            self.frame2[expert_indices], dtype=torch.float32
-        ).permute(0, 3, 1, 2).div(255.0)
+        obs1 = torch.tensor(
+            self.obs1[indices], dtype=torch.float32
+        )
+        obs2 = torch.tensor(
+            self.obs2[indices], dtype=torch.float32
+        )
         preference = torch.tensor(
-            self.preference[expert_indices], dtype=torch.long
+            self.preference[indices], dtype=torch.long
         ).squeeze(-1)
-        return frame1, frame2, preference
+        return obs1, obs2, preference
 
     def get_preference(self, result):
         if result.lower() in self.PREFERENCE_MAP:
@@ -63,30 +64,41 @@ class PreferenceBuffer:
         while idx < self.size:
             end = min(idx + batch_size, self.size)
             batch_indices = np.arange(idx, end)
-            frame1_batch = torch.from_numpy(self.frame1[batch_indices])
-            frame2_batch = torch.from_numpy(self.frame2[batch_indices])
+            obs1_batch = torch.from_numpy(self.obs1[batch_indices])
+            obs2_batch = torch.from_numpy(self.obs2[batch_indices])
             preference_batch = torch.from_numpy(self.preference[batch_indices])
-            yield frame1_batch, frame2_batch, preference_batch
+            yield obs1_batch, obs2_batch, preference_batch
             idx = end
             
     def save(self):
         with open("preference_buffer.pkl", "wb") as f:
             pickle.dump(self, f)
-            
-if __name__ == "__main__":
-    import itertools
-    buffer = PreferenceBuffer(max_size=100000, image_shape=(128, 256, 3))
-    for i in range(100):
-        buffer.add(np.zeros((128, 256, 3)), np.zeros((128, 256, 3)), i)
-    buffer_iter = itertools.cycle(buffer)
-    
-    for i in range(1):
-        frame1, frame2, preference = next(buffer_iter)
-        print(preference)
+
+class TrajectoryBuffer:
+    def __init__(self, max_size=100000):
+        self.obs = []
+        self.images = []
+        self.max_size = max_size
+        self.size = 0
         
-    for i in range(100, 200):
-        buffer.add(np.zeros((128, 256, 3)), np.zeros((128, 256, 3)), i)
+    def add(self, obs, image):
+        self.obs.append(obs)
+        self.images.append(image)
+        self.size += 1
         
-    for i in range(20):
-        frame1, frame2, preference = next(buffer_iter)
-        print(preference)
+    def sample(self, horizon=6):
+        idx = np.random.randint(self.size)
+        frame_idx = np.random.randint(len(self.images[idx])-horizon)
+        return self.obs[idx][frame_idx:frame_idx+horizon], self.images[idx][frame_idx:frame_idx+horizon]
+
+    def add_traj(self, traj):
+        for data in traj:
+            obs, images = [], []
+            for transition in data:
+                obs.append(transition['obs'])
+                images.append(transition['image'])
+            obs = np.array(obs)
+            images = np.array(images)
+            #print(obs.shape, images.shape)
+            self.add(obs, images)
+
