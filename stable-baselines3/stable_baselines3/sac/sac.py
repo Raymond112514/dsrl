@@ -459,7 +459,7 @@ class SAC(OffPolicyAlgorithm):
                 if reward_model is not None:
                     rewards_est, _ = reward_model.get_rewards(replay_data.observations, batch_size=512)
                     rewards_est = th.from_numpy(rewards_est).unsqueeze(-1).to(self.device).float()
-                    rewards = 5 * replay_data.rewards + rewards_est
+                    rewards = rewards_est
                 else:
                     rewards = replay_data.rewards
                 target_q_values = rewards + (1 - replay_data.dones) * self.gamma * next_q_values
