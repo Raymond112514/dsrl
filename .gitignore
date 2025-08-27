@@ -17,7 +17,6 @@ _build/
 .pytype/
 git_rewrite_commit_history.sh
 
-models/
 logs/
 wandb/
 dppo/log/
