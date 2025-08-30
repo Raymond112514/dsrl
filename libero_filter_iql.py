@@ -209,7 +209,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Libero Guidance Evaluation")
     parser.add_argument("--name", type=str, default="libero_guidance")
     parser.add_argument("--use_wandb", action="store_true")
-    parser.add_argument("--wandb_project", type=str, default="libero-iql")
+    parser.add_argument("--wandb_project", type=str, default="libero-iql-van")
     parser.add_argument("--wandb_group", type=str, default="guidance-eval")
 
     parser.add_argument("--seed", type=int, default=42)
