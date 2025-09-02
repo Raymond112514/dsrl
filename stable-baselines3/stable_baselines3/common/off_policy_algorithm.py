@@ -106,6 +106,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         use_sde_at_warmup: bool = False,
         sde_support: bool = True,
         supported_action_spaces: Optional[tuple[type[spaces.Space], ...]] = None,
+        label_buffer = None
     ):
         super().__init__(
             policy=policy,
@@ -135,6 +136,9 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.replay_buffer_class = replay_buffer_class
         self.replay_buffer_kwargs = replay_buffer_kwargs or {}
         self._episode_storage = None
+        self.label_buffer = label_buffer
+        self.trajectory_cache = [[] for _ in range(env.num_envs)]
+        self.is_success = np.zeros(env.num_envs, dtype=bool)
 
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
@@ -567,10 +571,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
             
-            # print_red(f"Next observation shape: {new_obs.shape}")
-            # print_red(f"Reward shape: {rewards.shape}")
-            # print_red(f"Infos: {infos}")
-
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
 
@@ -582,7 +582,11 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Retrieve reward and episode length if using Monitor wrapper
             self._update_info_buffer(infos, dones)
-
+ 
+            for i in range(env.num_envs):
+                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions.copy()))
+                self.is_success = self.is_success | (rewards == 0)
+            
             # Store data in replay buffer (normalized action and unnormalized observation)
             self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
 
@@ -595,7 +599,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._on_step()
 
             for idx, done in enumerate(dones):
-                if done:
+                if done or self.is_success[idx]:
                     # Update stats
                     num_collected_episodes += 1
                     self._episode_num += 1
@@ -607,6 +611,17 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                     # Log training infos
                     if log_interval is not None and self._episode_num % log_interval == 0:
                         self.dump_logs()
+                    
+                    if self.label_buffer is not None:
+                        label = 1 if self.is_success[idx] else 0
+                        for data in self.trajectory_cache[idx]:
+                            obs = data['obs']
+                            action = data['action'].reshape(-1)
+                            self.label_buffer.add(obs, action, label)
+
+                        print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")
+                    self.trajectory_cache = [[] for _ in range(env.num_envs)]
+                    self.is_success = np.zeros(env.num_envs, dtype=bool)
         callback.on_rollout_end()
 
         return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training)

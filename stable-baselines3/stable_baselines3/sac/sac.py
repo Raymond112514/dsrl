@@ -15,33 +15,8 @@ from stable_baselines3.sac.policies import Actor, CnnPolicy, MlpPolicy, MultiInp
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
-import sys
-sys.path.append("/global/home/users/r112358/dsrl/preference")
-from reward_model import RewardModel
-from preference_model import VLMPreferenceModel
-from buffer import PreferenceBuffer
-from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
-from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
-
-
-EXAMPLE_RESPONSES = {
-	"lift": LIFT_EXAMPLE_RESPONSE,
-	"can": CAN_EXAMPLE_RESPONSE,
-	"square": SQUARE_EXAMPLE_RESPONSE
-}
-TASK_DESCRIPTIONS = {
-	"lift": LIFT_TASK_DESCRIPTION,
-	"can": CAN_TASK_DESCRIPTION,
-	"square": SQUARE_TASK_DESCRIPTION
-}
-OBS_DIMS = {
-	"lift": 19,
-	"can": 23,
-	"square": 23
-}
-
 def print_green(text):
-    print(f"\033[91m{text}\033[0m")
+    print(f"\033[92m{text}\033[0m")
 
 class SAC(OffPolicyAlgorithm):
     """
@@ -145,10 +120,9 @@ class SAC(OffPolicyAlgorithm):
         _init_setup_model: bool = True,
         actor_gradient_steps: int = -1,
         action_norm_regularization: float = 0.0,
-        env_name=None,
-        label_type="no",
-        reward_model_update_freq=None,
-        exploration_model_update_freq=None
+        classifier=None,
+        label_buffer=None, 
+        offset=0
     ):
         super().__init__(
             policy,
@@ -176,6 +150,7 @@ class SAC(OffPolicyAlgorithm):
             optimize_memory_usage=optimize_memory_usage,
             supported_action_spaces=(spaces.Box,),
             support_multi_env=True,
+            label_buffer=label_buffer
         )
 
         self.target_entropy = target_entropy
@@ -187,25 +162,8 @@ class SAC(OffPolicyAlgorithm):
         self.ent_coef_optimizer: Optional[th.optim.Adam] = None
         self.actor_gradient_steps = actor_gradient_steps
         self.action_norm_regularization = action_norm_regularization
-        
-        ## Reward Model
-        #self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
-        #self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
-        #        example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png", 
-        #            f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"], 
-        #        task_description=TASK_DESCRIPTIONS[env_name])
-        #print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
-        #print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
-        #self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
-        #self.dataset_iterator = itertools.cycle(self.preference_buffer)
-        #self.num_calls = 0
-        self.label_type = label_type
-        #assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
-        
-        ## Exploration Model
-        #self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
-        #self.reward_model_update_freq = reward_model_update_freq
-        #self.exploration_model_update_freq = exploration_model_update_freq
+        self.classifier = classifier
+        self.offset = offset
 
         if _init_setup_model:
             self._setup_model()
@@ -310,7 +268,8 @@ class SAC(OffPolicyAlgorithm):
                 # add entropy term
                 next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
                 # td error + entropy term
-                shaped_rewards = self.label_rewards(replay_data, threshold=0.1)
+                shaped_rewards = self.label_rewards(replay_data)
+                print(shaped_rewards)
                 target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
             # Get current Q-values estimates for each critic network
@@ -349,22 +308,10 @@ class SAC(OffPolicyAlgorithm):
                 polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
                 # Copy running stats, see GH issue #996
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
-
-            #if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % 500 == 0 and self.num_calls < 10000:
-            #    self.sample_preference(100)
-
-            ## Update Reward Model
-            #if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % self.reward_model_update_freq == 0 and len(self.preference_buffer) >= 100:
-            #    self.update_reward_model(n_epochs=4)
-                
-            ## Update Exploration Model
-            #if self.label_type in ["rnd_bonus"] and self.num_timesteps % self.exploration_model_update_freq == 0:
-            #    print(f"Updating exploration model")
-            #    self.update_exploration_model(replay_data)
-                
-            ## Save Model
-            #if self.num_timesteps % 1000 == 0:
-            #    print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
+        
+            # Update classifier
+            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+                self.update_classifier()
 
         self._n_updates += gradient_steps
 
@@ -391,69 +338,17 @@ class SAC(OffPolicyAlgorithm):
             tb_log_name=tb_log_name,
             reset_num_timesteps=reset_num_timesteps,
             progress_bar=progress_bar,
-        )
+        )        
         
-        
-    def sample_preference(self, n_samples):
-        replay_data = self.replay_buffer.sample(256, env=self._vec_normalize_env)
-        obs_front = replay_data.images[:, :128, :, :]
-        obs_wrist = replay_data.images[:, 128:, :, :]
-        obs = torch.cat([obs_front, obs_wrist], dim=2)
-        obs = obs.detach().cpu().numpy()
-        state = replay_data.observations.detach().cpu().numpy()
-        for preference in self.preference_model.sample_preference(obs, state, num_samples=n_samples):
-            self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
-        self.num_calls += n_samples
-        
-    def label_rewards(self, replay_data, threshold):
-        if self.label_type == "no":
-            return self.dont_label_rewards(replay_data)
-        elif self.label_type == "vlm_rewards":
-            return self.label_rewards_with_vlm_rewards(replay_data)
-        elif self.label_type == "rnd_bonus":
-            return self.label_rewards_with_rnd_bonus(replay_data)
-        elif self.label_type == "gated_rnd_bonus":
-            return self.label_rewards_with_gated_rnd_bonus(replay_data, threshold=threshold)
+    def label_rewards(self, replay_data):
+        if self.classifier is None:
+            return replay_data.rewards - self.offset
         else:
-            return None
-        
-    def dont_label_rewards(self, replay_data):
-        return replay_data.rewards
-    
-    def label_rewards_with_vlm_rewards(self, replay_data):
-        state = replay_data.observations
-        rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
-        rewards_est = torch.from_numpy(rewards_est).unsqueeze(-1).to(self.device).float()
-        shaped_rewards = rewards_est + 5 * replay_data.rewards
-        return shaped_rewards
-    
-    def label_rewards_with_rnd_bonus(self, replay_data):
-        state = replay_data.observations
-        exp_bonus = self.exploration_model.get_score(state)
-        exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
-        shaped_rewards = exp_bonus + 5 * replay_data.rewards 
-        return shaped_rewards
-    
-    def label_rewards_with_gated_rnd_bonus(self, replay_data, threshold):
-        state = replay_data.observations
-        rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
-        exp_bonus = self.exploration_model.get_score(state)
-        mask = rewards_est > threshold
-        exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
-        mask = torch.from_numpy(mask).unsqueeze(-1).to(self.device).float()
-        shaped_rewards = mask * exp_bonus + 5 * replay_data.rewards
-        return shaped_rewards
-    
-    def update_reward_model(self, n_epochs):
-        for _ in range(n_epochs):
-            segment0, segment1, preference = next(self.dataset_iterator)
-            reward_model_losses = self.reward_model.update_all_heads(segment0, segment1, preference)
-        self.logger.record("train/reward_model_loss", np.mean(reward_model_losses))
-        
-    def update_exploration_model(self, replay_data):
-        state = replay_data.observations
-        exploration_loss = self.exploration_model.update(state)
-        self.logger.record("train/exploration_model_loss", exploration_loss)
+            obs = replay_data.observations
+            actions = replay_data.actions
+            rewards = self.classifier.rewards(obs, actions).unsqueeze(1)
+            shaped_rewards = 0.05 * rewards + replay_data.rewards
+            return shaped_rewards
 
     def _excluded_save_params(self) -> list[str]:
         return super()._excluded_save_params() + ["actor", "critic", "critic_target"]  # noqa: RUF005
@@ -466,6 +361,13 @@ class SAC(OffPolicyAlgorithm):
         else:
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
+    
+    def update_classifier(self, batch_size: int = 256):
+        obs, action, label = self.label_buffer.sample(batch_size)
+        obs = th.from_numpy(obs).to(self.device).float()
+        action = th.from_numpy(action).to(self.device).float()
+        label = th.from_numpy(label).to(self.device).float()
+        loss = self.classifier.update(obs, action, label)
 
     def update_critic(self, gradient_steps: int, batch_size: int = 64) -> tuple[float, float, float]:
         self.policy.set_training_mode(True)

@@ -41,7 +41,7 @@ from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
 from wandb.integration.sb3 import WandbCallback
 import yaml
 from types import SimpleNamespace
-MAX_STEPS = 300/20
+MAX_STEPS = 300/10
 # MAX_STEPS = 15
 
 
@@ -167,7 +167,7 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="diffusion-noise-policy",
+			project="libero_dsrl",
 			name=args.name,
 			monitor_gym=True,
 			group="libero-fixed",
@@ -247,10 +247,9 @@ def main(args):
 		standard_gauss_init=args.standard_gauss_init,
 	)
 	replay_buffer_kwargs = dict(
-		offline_mix_ratio=args.offline_mix_ratio,
-	)
-
+		offline_mix_ratio=args.offline_mix_ratio,)
 	
+	print(MAX_STEPS, args.action_horizon)	
 	if args.ep_train_freq:
 		train_freq = (args.train_freq, "episode")
 	else:
@@ -278,12 +277,13 @@ def main(args):
 		policy_kwargs=policy_kwargs,
 #		init_train_steps=args.init_train_steps,
 		actor_gradient_steps=args.actor_gradient_steps,
-		replay_buffer_kwargs=replay_buffer_kwargs
+		replay_buffer_kwargs=replay_buffer_kwargs,
+                offset=args.offset
 	)
 
 	# Set up checkpoint callback to save models periodically
 	checkpoint_callback = CheckpointCallback(
-		save_freq=1000,
+		save_freq=10000000,
 		save_path="./models/sac_libero/",
 		name_prefix=args.name if len(args.name) > 0 else 'libero_policy',
 		save_vecnormalize=True,
@@ -355,8 +355,8 @@ def parse_args():
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
 	parser.add_argument("--action_magnitude", type=int, default=2, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
-	# parser.add_argument("--action_play_horizon", type=int, default=-1, help="Length of action chunk noise policy plays")
+	parser.add_argument("--action_horizon", type=int, default=10, help="Length of action chunk noise policy controls")
+	parser.add_argument("--offset", type=float, default=0, help="Length of action chunk noise policy plays")
 	args = parser.parse_args()
 	return args
 

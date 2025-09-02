@@ -18,16 +18,6 @@ from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, Rollout
 from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
 
-import sys
-sys.path.append("/global/home/users/r112358/dsrl/preference")
-from reward_model import RewardModel
-from preference_model import VLMPreferenceModel
-from buffer import PreferenceBuffer
-from in_context_prompts import LIFT_EXAMPLE_RESPONSE, CAN_EXAMPLE_RESPONSE, SQUARE_EXAMPLE_RESPONSE
-from task_descriptions import LIFT_TASK_DESCRIPTION, CAN_TASK_DESCRIPTION, SQUARE_TASK_DESCRIPTION
-
-sys.path.append("/global/home/users/r112358/dsrl/exploration")
-from exploration import ExplorationModel
 
 import itertools
 
@@ -35,22 +25,6 @@ SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
 def print_green(text):
     print(f"\033[91m{text}\033[0m")
-
-EXAMPLE_RESPONSES = {
-	"lift": LIFT_EXAMPLE_RESPONSE,
-	"can": CAN_EXAMPLE_RESPONSE,
-	"square": SQUARE_EXAMPLE_RESPONSE
-}
-TASK_DESCRIPTIONS = {
-	"lift": LIFT_TASK_DESCRIPTION,
-	"can": CAN_TASK_DESCRIPTION,
-	"square": SQUARE_TASK_DESCRIPTION
-}
-OBS_DIMS = {
-	"lift": 19,
-	"can": 23,
-        "square": 23, "antmaze": 31
-}
 
 class SACDiffusionNoise(OffPolicyAlgorithm):
 	"""
