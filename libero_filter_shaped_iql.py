@@ -273,7 +273,7 @@ def parse_args():
     parser.add_argument("--tau", type=float, default=0.005)
     parser.add_argument("--beta", type=float, default=3.0)
     parser.add_argument("--iql_tau", type=float, default=0.7)
-    parser.add_argument("--max_timesteps", type=int, default=2000)
+    parser.add_argument("--max_timesteps", type=int, default=10000)
     parser.add_argument("--vf_lr", type=float, default=3e-4)
     parser.add_argument("--qf_lr", type=float, default=3e-4)
     parser.add_argument("--batch_size", type=int, default=256)
