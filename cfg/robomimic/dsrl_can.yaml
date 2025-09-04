@@ -6,7 +6,7 @@ hydra:
 
 name: robomimic_can_dsrl_${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
 logdir: ${log_dir}/robomimic-dsrl/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
-base_policy_path: /global/home/users/r112358/dsrl/dppo/log/robomimic-pretrain/can/50_demo_1000_epoch.pt #/global/home/users/r112358/dsrl/weights/state_2000.pt
+base_policy_path: /global/home/users/r112358/dsrl/dppo/log/robomimic-pretrain/can_dp/checkpoint/state_3000.pt #/global/home/users/r112358/dsrl/weights/state_2000.pt
 offline_data_path: ./dppo/log/robomimic/can_test/train_offline.npz
 dppo_path: ./dppo
 normalization_path: ./dppo/log/robomimic/${env_name}/normalization.npz
