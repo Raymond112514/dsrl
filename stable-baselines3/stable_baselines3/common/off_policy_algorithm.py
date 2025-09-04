@@ -106,7 +106,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         use_sde_at_warmup: bool = False,
         sde_support: bool = True,
         supported_action_spaces: Optional[tuple[type[spaces.Space], ...]] = None,
-        label_buffer = None
+        label_buffer = None,
+        reward_type=None
     ):
         super().__init__(
             policy=policy,
@@ -139,6 +140,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.label_buffer = label_buffer
         self.trajectory_cache = [[] for _ in range(env.num_envs)]
         self.is_success = np.zeros(env.num_envs, dtype=bool)
+        self.reward_type = reward_type
 
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
@@ -584,7 +586,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._update_info_buffer(infos, dones)
  
             for i in range(env.num_envs):
-                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions.copy()))
+                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions[i].copy(), reward=rewards[i]))
                 self.is_success = self.is_success | (rewards == 0)
             
             # Store data in replay buffer (normalized action and unnormalized observation)
@@ -613,13 +615,16 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                         self.dump_logs()
                     
                     if self.label_buffer is not None:
-                        label = 1 if self.is_success[idx] else 0
-                        for data in self.trajectory_cache[idx]:
-                            obs = data['obs']
-                            action = data['action'].reshape(-1)
-                            self.label_buffer.add(obs, action, label)
+                        if self.reward_type == "classifier":
+                            label = 1 if self.is_success[idx] else 0
+                            for data in self.trajectory_cache[idx]:
+                                obs = data['obs']
+                                action = data['action'].reshape(-1)
+                                self.label_buffer.add(obs, action, label)
+                        elif self.reward_type == "q_reward":
+                            self.label_buffer.add(self.trajectory_cache[idx])
 
-                        print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")
+                        #print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")
                     self.trajectory_cache = [[] for _ in range(env.num_envs)]
                     self.is_success = np.zeros(env.num_envs, dtype=bool)
         callback.on_rollout_end()

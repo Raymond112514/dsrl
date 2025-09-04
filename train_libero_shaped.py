@@ -204,7 +204,6 @@ def main(args):
         action_mag=args.action_magnitude,
         action_mode=args.action_mode,
         action_horizon=args.action_horizon,
-
         task=args.task_id,
     )
 
@@ -261,7 +260,8 @@ def main(args):
         actor_gradient_steps=args.actor_gradient_steps,
         replay_buffer_kwargs=replay_buffer_kwargs,
         classifier=classifier,
-        label_buffer=label_buffer
+        label_buffer=label_buffer,
+        reward_type="classifier"
     )
 
     checkpoint_callback = CheckpointCallback(
@@ -281,7 +281,6 @@ def main(args):
         action_mag=args.action_magnitude,
         action_mode=args.action_mode,
         action_horizon=args.action_horizon,
-
         task=args.task_id,
     )
 

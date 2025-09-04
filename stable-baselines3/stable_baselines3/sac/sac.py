@@ -122,7 +122,8 @@ class SAC(OffPolicyAlgorithm):
         action_norm_regularization: float = 0.0,
         classifier=None,
         label_buffer=None, 
-        offset=0
+        offset=0,
+        reward_type=None
     ):
         super().__init__(
             policy,
@@ -150,7 +151,8 @@ class SAC(OffPolicyAlgorithm):
             optimize_memory_usage=optimize_memory_usage,
             supported_action_spaces=(spaces.Box,),
             support_multi_env=True,
-            label_buffer=label_buffer
+            label_buffer=label_buffer,
+            reward_type=reward_type
         )
 
         self.target_entropy = target_entropy
@@ -221,6 +223,7 @@ class SAC(OffPolicyAlgorithm):
 
         ent_coef_losses, ent_coefs = [], []
         actor_losses, critic_losses = [], []
+        classifier_losses = []
 
         if self.actor_gradient_steps < 0:
             actor_gradient_idx = np.linspace(0, gradient_steps-1, gradient_steps, dtype=int)
@@ -269,7 +272,7 @@ class SAC(OffPolicyAlgorithm):
                 next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
                 # td error + entropy term
                 shaped_rewards = self.label_rewards(replay_data)
-                print(shaped_rewards)
+                #print(shaped_rewards)
                 target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
             # Get current Q-values estimates for each critic network
@@ -311,14 +314,16 @@ class SAC(OffPolicyAlgorithm):
         
             # Update classifier
             if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
-                self.update_classifier()
-
+                classifier_loss = self.update_classifier()
+                classifier_losses.append(classifier_loss)
         self._n_updates += gradient_steps
 
         self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
         self.logger.record("train/ent_coef", np.mean(ent_coefs))
         self.logger.record("train/actor_loss", np.mean(actor_losses))
         self.logger.record("train/critic_loss", np.mean(critic_losses))
+        if self.classifier is not None:
+            self.logger.record("train/classifier_loss", np.mean(classifier_losses))
         if len(ent_coef_losses) > 0:
             self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
 
@@ -368,44 +373,16 @@ class SAC(OffPolicyAlgorithm):
         action = th.from_numpy(action).to(self.device).float()
         label = th.from_numpy(label).to(self.device).float()
         loss = self.classifier.update(obs, action, label)
+        return loss
 
-    def update_critic(self, gradient_steps: int, batch_size: int = 64) -> tuple[float, float, float]:
-        self.policy.set_training_mode(True)
-        #self._update_learning_rate([self.critic.optimizer])
-
-        critic_losses = []
-        target_q_values_list = []
-        predicted_q_values_list = []
-
-        for gradient_step in range(gradient_steps):
-            replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)
-
-            with th.no_grad():
-                action_shape = self.env.action_space.shape[0]
-                next_actions = th.randn(batch_size, action_shape, device=self.device)
-                next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
-                next_q_values, _ = th.min(next_q_values, dim=1, keepdim=True)
-                target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
-
-            current_q_values = self.critic(replay_data.observations, replay_data.actions)
-
-            critic_loss = 0.5 * sum(F.mse_loss(current_q, target_q_values) for current_q in current_q_values)
-            assert isinstance(critic_loss, th.Tensor)
-            critic_losses.append(critic_loss.item())
-
-            # Store target and predicted Q values for averaging
-            target_q_values_list.append(target_q_values.mean().item())
-            # Take the mean across all critics for predicted Q values
-            predicted_q_values = th.cat(current_q_values, dim=1).mean(dim=1, keepdim=True)
-            predicted_q_values_list.append(predicted_q_values.mean().item())
-
-            self.critic.optimizer.zero_grad()
-            critic_loss.backward()
-            self.critic.optimizer.step()
-
-            if gradient_step % self.target_update_interval == 0:
-                polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
-                polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
-
-        self._n_updates += gradient_steps
-        return np.mean(critic_losses), np.mean(target_q_values_list), np.mean(predicted_q_values_list)
+    def update_critic(self, obs, actions, returns, update_target=False) -> tuple[float]:
+        self.critic.set_training_mode(True)
+        current_q_values = self.critic(obs, actions)
+        critic_loss = sum(F.mse_loss(current_q.squeeze(-1), returns) for current_q in current_q_values)
+        self.critic.optimizer.zero_grad()
+        critic_loss.backward()
+        self.critic.optimizer.step()
+        if update_target:
+            polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
+            #polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
+        return critic_loss.item()
