@@ -6,10 +6,12 @@ import matplotlib.pyplot as plt
 import argparse
 import pdb
 
+
 import gymnasium
 from gymnasium import spaces
 import numpy as np
 import cv2
+
 
 import robomimic.utils.obs_utils as ObsUtils
 import robomimic.utils.tensor_utils as TensorUtils
@@ -21,15 +23,21 @@ from libero_utils import task_to_scene_task
 
 
 
+
+
+
+
 def raw_obs_to_tensor_obs(obs, cfg):
 	"""
 	Prepare the tensor observations as input for the algorithm.
 	"""
 
+
 	data = {
 		"obs": {},
 		# "task_emb": task_emb.repeat(env_num, 1),
 	}
+
 
 	all_obs_keys = []
 	for modality_name, modality_list in cfg.data.obs.modality.items():
@@ -37,21 +45,27 @@ def raw_obs_to_tensor_obs(obs, cfg):
 			data["obs"][obs_name] = []
 		all_obs_keys += modality_list
 
+
 	for obs_name in all_obs_keys:
 		data["obs"][obs_name] = ObsUtils.process_obs(
 				torch.from_numpy(obs[cfg.data.obs_key_mapping[obs_name]]),
 				obs_key=obs_name,
 			).float()
 
+
 	# for key in data["obs"]:
 		# data["obs"][key] = torch.stack(data["obs"][key])
+
 
 	data = TensorUtils.map_tensor(data, lambda x: safe_device(x, device='cuda:0'))
 	return data
 
 
+
+
 class LiberoGymEnvWrapper(gymnasium.Env):
 	def __init__(self, env, init_states=None, action_mag=3):
+		# super().__init__()
 		super(LiberoGymEnvWrapper, self).__init__() 
 		self.env = env
 		action_space = spaces.Box(
@@ -71,7 +85,10 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.count = 0
 		self.init_states = init_states
 		self.max_steps = 300
-		self.render_mode = None
+		# self.observation_space = env.observation_space
+		# self.action_space = env.action_space
+
+
 	def reset(self, seed=0):
 		obs = self.env.reset()
 		if self.init_states is not None:
@@ -126,6 +143,10 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 	
 	def close(self):
 		return
+	
+
+
+
 
 class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def __init__(self, 
@@ -135,12 +156,15 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			  noise_state=False, 
 			  standard_actions=False, 
 			  action_mag=3, 
+			#   action_play_horizon=-1, 
 			  action_mode='standard', 
 			  action_horizon=-1, 
 			  task=-1
 	):
 		super().__init__(env)
-		self.agent_path = '/global/home/users/r112358/dsrl/checkpoints/FINAL_bc_ac10_resnet18_onlyimcond_iter150k_seed20346'
+		# self.agent_path = '../diffusion-policy-libero/bc_finetune/FINAL_bc_ac1_resnet18_onlyimcond_iter150k_seed20347'
+		# self.agent_path = '../diffusion-policy-libero/bc_finetune/FINAL_bc_ac4_resnet18_onlyimcond_iter150k_seed20355'
+		self.agent_path = '/global/home/users/r112358/dsrl/checkpoints/FINAL_bc_ac10_resnet18_onlyimcond_iter150k_seed20346' #'../diffusion-policy-libero/bc_finetune/FINAL_bc_ac20_resnet18_onlyimcond_iter150k_seed20355'
 		self.policy_ac_chunk = 10
 		
 		self.action_mode = action_mode
@@ -176,6 +200,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		)
 		self.action_space = action_space
 
+
 		obs_dim = 512*2
 		if noise_state:
 			obs_dim += 7*self.action_horizon
@@ -204,10 +229,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			]
 		)
 		self.count = 0
-		self.frames = []
-		self.render_mode = None
-		self.q_guidance = None
-		self.guidance_weight = 0.0
+
 
 	def load_diffusion_policy(self):
 		path = self.agent_path + "/" + os.listdir(self.agent_path)[0]
@@ -231,14 +253,13 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		task_embed[self.task] = 1
 		self.task_embed = task_to_scene_task(task_embed).to(device=self.device)
 		self.task_embed = self.task_embed[None]
-  
-	def add_diffusion_guidance(self, q_guidance, w):
-		self.q_guidance = q_guidance
-		self.guidance_weight = w
+
 
 	def step_async(self, actions):
 		if not self.standard_actions:
+			# Convert to tensor and apply preprocessing
 			actions = torch.tensor(actions, device=self.device, dtype=torch.float32)
+			# actions = torch.randn_like(actions)
 			if self.action_mode == 'standard':
 				if self.action_horizon > 1:
 					actions = actions.view(-1, self.action_horizon, 7)
@@ -276,6 +297,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 				if self.action_mode == 'standard':
 					if self.action_horizon == 1:
 						diffused_actions = diffused_actions[:,0]
+					# if self.action_play_horizon < self.action_horizon:
+						# diffused_actions = diffused_actions[:, :self.action_play_horizon]
 				elif self.action_mode == 'repeat':
 					if self.action_horizon > 1:
 						diffused_actions = diffused_actions[:, :self.action_horizon]
@@ -283,9 +306,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 						diffused_actions = diffused_actions[:,:1]
 			else:
 				diffused_actions = actions
+			# Pass the diffused actions to the underlying VecEnv
 			self.venv.step_async(diffused_actions)
 		else:
 			self.venv.step_async(actions)
+
 
 	def step_wait(self):
 		# Get results from the underlying VecEnv
@@ -302,6 +327,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		else:
 			obs_out = self.obs
 
+
 		for i in range(len(infos)):
 			if 'terminal_observation' in infos[i].keys():
 				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None])
@@ -312,27 +338,80 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.count += 1
 		return obs_out.detach().cpu().numpy(), rewards, dones, infos
 
-## Noise action: action
-## imgs: self.imgs
-## obs: self.proprio
-## imfeat: self.im_tokens
-## task: self.task_embed
 
-	def step_rand(self, use_guidance=False):
-		guidance_func = self.q_guidance if use_guidance else None
-		guidance_weight = self.guidance_weight if use_guidance else 0.0
-		action_diffusion = self.agent.get_actions(
-			imgs=self.imgs, 
-			obs=self.proprio, 
-			imfeat=self.im_tokens, 
-			task=self.task_embed,
-			use_guidance=use_guidance,
-			guidance_func=guidance_func,
-			guidance_weight=guidance_weight
-		).detach().cpu().numpy()
+	def step_rand(self):
+		if self.action_mode == 'standard':
+			action = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
+			action_out = action.detach().cpu().numpy()
+			if self.action_horizon < self.policy_ac_chunk:
+				action_out = action_out[:, :self.action_horizon]
+		elif 'repeat' in self.action_mode:
+			if self.action_horizon > 1:
+				action_repeat = torch.randn(self.num_env, 1, 7).to(device=self.device)
+				action_repeat = action_repeat.repeat((1, self.policy_ac_chunk - self.action_horizon, 1))
+				action = torch.randn(self.num_env, self.action_horizon, 7).to(device=self.device)
+				action = torch.cat((action, action_repeat), dim=1)
+			else:
+				action = torch.randn(self.num_env, 1, 7).to(device=self.device)
+				action = action.repeat((1, self.policy_ac_chunk, 1))
+			action_out = action.detach().cpu().numpy()
+			if self.action_horizon > 1:
+				action_out = action_out[:, :self.action_horizon+1]
+			else:
+				action_out = action_out[:,:1]
+		elif self.action_mode == 'interpolate':
+			action = torch.randn(self.num_env, self.action_horizon, 7).to(device=self.device)
+			action_out = action.detach().cpu().numpy()
+			if self.action_horizon > 1:
+				action = self._interpolate(action, self.policy_ac_chunk)
+			else:
+				action = action[:,None].repeat((1, self.policy_ac_chunk, 1))
+		action_diffusion = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
+		# input_diff = []
+		# output_diff = []
+		# normalized_output_diff = []
+		# for _ in range(50):
+		# 	delta = 0.1*torch.randn_like(action)
+		# 	action_diffusion2 = self.agent.diffuse_noise(action + delta, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed)
+		# 	input_diff.append(torch.linalg.norm(delta, dim=(1,2)))
+		# 	output_diff.append(torch.linalg.norm(action_diffusion - action_diffusion2, dim=(1,2)))
+		# 	normalized_output_diff.append(output_diff[-1] / torch.linalg.norm(action_diffusion, dim=(1,2)))
+		# input_diff = torch.stack(input_diff).flatten()
+		# output_diff = torch.stack(output_diff).flatten()
+		# normalized_output_diff = torch.stack(normalized_output_diff).flatten()
+		# avg_diff = torch.mean(output_diff) / torch.mean(input_diff)
+		# # print(avg_diff)
+		# avg_diff2 = torch.mean(output_diff / input_diff)
+		# max_diff = torch.max(output_diff / input_diff)
+		# out = [avg_diff, avg_diff2, max_diff, normalized_output_diff.max(), normalized_output_diff.mean(), normalized_output_diff.min()]
+		# out = torch.stack(out).flatten().detach().cpu().numpy()
+		# print(out)
+		
+		'''
+		[0.04183814 0.04181812 0.09638136 0.01994405 0.00921217 0.00192098]                                                                                                                                           [38/1865]
+[0.0389299  0.03878931 0.09204553 0.02315397 0.00884271 0.00187846]                                                                                                                                                    
+[0.0392858  0.03938391 0.08380531 0.0223489  0.0091341  0.00283502]                               
+[0.03591268 0.03578266 0.08883777 0.02672834 0.0079467  0.0025673 ]                                                                                                                                                    
+[0.03756526 0.03782067 0.1651433  0.03222911 0.00882449 0.00098262]                           
+[1.6226058e-01 1.6495644e-01 4.2457094e+00 8.5166287e-01 3.6789469e-02                                                                                                                                                 
+ 1.6784534e-03]                                                                                            
+[5.1511604e-02 4.9727306e-02 3.3814261e+00 8.3340478e-01 1.1991623e-02                                                                                                                                                 
+ 2.0232932e-03]                                                                                            
+[4.9914184e-01 4.9841002e-01 8.1976109e+00 1.6277460e+00 1.1635140e-01                                                                                                                                                 
+ 2.6896109e-03]                                                                                                                                                                                                        
+[0.04415373 0.04387084 0.1443281  0.03769202 0.01036827 0.0020449 ]                                                                                                                                                    
+[0.03767008 0.03749457 0.12078956 0.02826116 0.00806353 0.0020064 ]                                                                                                                                                    
+[0.04153576 0.04144695 0.15009868 0.04253528 0.0093838  0.00223273]                                                                                                                                                    
+[0.0426522  0.04281527 0.13681771 0.03361386 0.00981774 0.00226356]                                                                                                                                                    
+[0.03599572 0.03591613 0.11042392 0.02725838 0.00829853 0.00252957]                                                                                                                                                    
+[0.03836604 0.03819875 0.10974877 0.0294257  0.00863368 0.00162541]                                                                                                                                                    
+[0.03724582 0.03721717 0.09030771 0.02071042 0.00805503 0.00215274]
+		'''
 		if self.action_mode == 'standard':
 			if self.action_horizon == 1:
 				action_diffusion = action_diffusion[:,0]
+			# if self.action_play_horizon < self.policy_ac_chunk:
+				# action_diffusion = action_diffusion[:, :self.action_play_horizon]
 		elif self.action_mode == 'repeat':
 			if self.action_horizon > 1:
 				action_diffusion = action_diffusion[:, :self.action_horizon]
@@ -342,15 +421,28 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		obs, reward, done, info = self.venv.step_wait()
 		obs, im_tokens = self.process_obs(obs)
 		self.im_tokens = im_tokens
+
+
+		# action_diffusion2 = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
+		# diff = np.linalg.norm(action_diffusion - action_diffusion2, axis=(1,2))
+		# diff = diff / np.linalg.norm(action_diffusion, axis=(1,2))
+		# print(diff.max(), diff.mean(), diff.min())
+
+
 		reward = reward - 1
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
-		obs_out = self.obs
+		if self.noise_state:
+			obs_out = torch.cat((self.obs, action.reshape(-1, 7*self.action_horizon)), dim=1)
+		else:
+			obs_out = self.obs
+		if self.standard_actions:
+			action_out = action_diffusion
 		self.count += 1
-		return obs_out.detach().cpu().numpy(), reward, done, info, action_diffusion
+		return obs_out.detach().cpu().numpy(), reward, done, info, action_out
+
 
 	def reset(self):
 		obs = self.env.reset()
-		self.frames = []
 		obs, im_tokens = self.process_obs(obs)
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
@@ -370,16 +462,13 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		new_obs['robot0_joint_pos'] = obs[:,2*128*128*3+2:]
 		data = raw_obs_to_tensor_obs(new_obs, self.cfg)
 		new_obs = {'cam0': data['obs']['agentview_rgb'] * 255, 'cam1': data['obs']['eye_in_hand_rgb'] * 255}
-		cam0, cam1 = new_obs['cam0'][0].permute(1, 2, 0).detach().cpu().numpy(), new_obs['cam1'][0].permute(1, 2, 0).detach().cpu().numpy()
-		cam0 = np.flip(cam0, axis=0)
-		frame = np.concatenate((cam0, cam1), axis=1)
-		self.frames.append(frame)
 		imgs = self._proc_images(new_obs)
 		self.imgs = imgs
 		self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
 		im_tokens = self.agent.get_imfeat(imgs)
 		imfeat = im_tokens.view(im_tokens.size(0), -1)
 		return imfeat, im_tokens
+
 
 	def _proc_images(self, img_dict, size=(128, 128)):
 		torch_imgs = dict()
@@ -454,3 +543,4 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			# Linear interpolation
 			output_tensor[:, start_idx+1:end_idx, :] = (1 - weights) * start_vals + weights * end_vals
 		return output_tensor
+

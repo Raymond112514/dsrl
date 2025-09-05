@@ -167,10 +167,10 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_dsrl",
+			project="libero",
 			name=args.name,
 			monitor_gym=True,
-			group="libero-fixed",
+			group="vanilla",
 			save_code=True,
 			config=vars(args)
 		)

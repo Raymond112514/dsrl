@@ -157,10 +157,10 @@ def collect_rollouts(model, env, num_rollouts, max_steps):
 def main(args):
     if args.use_wandb:
         wandb.init(
-            project="libero_dsrl_qshaped",
+            project="libero",
             name=args.name,
             monitor_gym=True,
-            group="libero-fixed",
+            group="qshaped",
             save_code=True,
             config=vars(args)
         )
