@@ -156,11 +156,15 @@ def collect_rollouts(model, env, num_rollouts, max_steps):
 
 def main(args):
     if args.use_wandb:
+        if args.sym:
+            group_name = "classifier_sym"
+        else:
+            group_name = "classifier"
         wandb.init(
             project="libero",
             name=args.name,
             monitor_gym=True,
-            group="classifier",
+            group=group_name,
             save_code=True,
             config=vars(args)
         )
@@ -229,7 +233,7 @@ def main(args):
         offline_mix_ratio=args.offline_mix_ratio,)
     
     classifier = Classifier(1024, 70).to(cfg.device)
-    label_buffer = LabelBuffer()
+    label_buffer = LabelBuffer(sym=args.sym)
 
     print(MAX_STEPS, args.action_horizon)    
     if args.ep_train_freq:
@@ -306,6 +310,7 @@ def main(args):
         obs = torch.from_numpy(obs).to(cfg.device).float()
         action = torch.from_numpy(action).to(cfg.device).float()
         label = torch.from_numpy(label).to(cfg.device).float()
+        #print((label == 0).sum().item())
         loss = classifier.update(obs, action, label)
 
     callbacks = [checkpoint_callback, logging_callback]
@@ -346,7 +351,7 @@ def parse_args():
     parser.add_argument("--action_magnitude", type=int, default=2, help="Maximum action magnitude")
     parser.add_argument("--action_mode", type=str, default="standard", help="Action mode: standard, repeat, interpolate")
     parser.add_argument("--action_horizon", type=int, default=10, help="Action chunk length")
-
+    parser.add_argument("--sym", type=bool, default=False)
     args = parser.parse_args()
     return args
 
