@@ -51,9 +51,9 @@ env:
       reset_within_step: True
 
 wandb:
-  project: dsrl
-  run: ${now:%H-%M-%S}_${name}
-  group: robomimic-lift
+  project: robomimic
+  run: ${name}
+  group: vanilla 
 
 train:
   tau: 0.005 #Target update rate

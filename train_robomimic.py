@@ -228,7 +228,7 @@ def load_offline_data(model, offline_data_path, n_env):
 
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_lift.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_square.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)
@@ -356,6 +356,7 @@ def main(cfg: OmegaConf):
 
 	if cfg.use_wandb:
 		success_rate = collect_rollouts(model, eval_env, 8, MAX_STEPS, cfg.critic_type=='dsrl_na', log_data=False)
+		print(f"Success: {success_rate}")
 		wandb.log({"eval/success_rate_base_policy": success_rate}, step=0)
 
 	logging_callback = CustomWandbCallback(action_chunk = cfg.act_steps, 

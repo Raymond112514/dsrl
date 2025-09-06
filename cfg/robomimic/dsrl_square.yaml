@@ -52,9 +52,9 @@ env:
       reset_within_step: True
 
 wandb:
-  project: diffusion-noise-policy
-  run: ${now:%H-%M-%S}_${name}
-  group: robomimic-square
+  project: robomimic
+  run: ${name}
+  group: vanilla
 
 train:
   tau: 0.005 #Target update rate

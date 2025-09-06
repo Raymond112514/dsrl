@@ -125,7 +125,11 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		diffusion_policy=None,
 		diffusion_act_dim=None,
 		diffusion_critic_grad_steps: int = 1,
-		critic_backup_combine_type='min'
+		critic_backup_combine_type='min',
+		classifier=None,
+		label_buffer=None,
+		offset=0,
+		reward_type=None
 	):
 		super().__init__(
 			policy,
@@ -153,6 +157,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			optimize_memory_usage=optimize_memory_usage,
 			supported_action_spaces=(spaces.Box,),
 			support_multi_env=True,
+			label_buffer=label_buffer,
+			reward_type=reward_type
 		)
 
 		self.target_entropy = target_entropy
@@ -169,6 +175,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.diffusion_act_dim = diffusion_act_dim[1]
 		self.diffusion_critic_grad_steps = diffusion_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
+		self.classifier = classifier
+		self.offset = offset
 
 		if _init_setup_model:
 			self._setup_model()
@@ -291,9 +299,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
 				# td error + entropy term
-				
-				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
-
+				shaped_rewards = self.label_rewards(replay_data)
+				target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
 
 			# Get current Q-values estimates for each critic network
@@ -332,6 +339,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
 				# Copy running stats, see GH issue #996
 				polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
+
+			if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+				classifier_loss = self.update_classifier()
+				classifier_losses.append(classifier_loss)
 
 		for gradient_step in range(self.diffusion_critic_grad_steps):
 			# Sample replay buffer
@@ -391,6 +402,24 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			reset_num_timesteps=reset_num_timesteps,
 			progress_bar=progress_bar,
 		)
+
+	def label_rewards(self, replay_data):
+		if self.classifier is None:
+			return replay_data.rewards - self.offset
+		else:
+			obs = replay_data.observations
+			actions = replay_data.actions
+			rewards = self.classifier.rewards(obs, actions).unsqueeze(1)
+			shaped_rewards = 0.05 * rewards + replay_data.rewards
+			return shaped_rewards
+
+	def update_classifier(self, batch_size: int = 256):
+		obs, action, label = self.label_buffer.sample(batch_size)
+		obs = th.from_numpy(obs).to(self.device).float()
+		action = th.from_numpy(action).to(self.device).float()
+		label = th.from_numpy(label).to(self.device).float()
+		loss = self.classifier.update(obs, action, label)
+		return loss
 
 	def _excluded_save_params(self) -> list[str]:
 		return super()._excluded_save_params() + ["actor", "critic", "critic_target"]  # noqa: RUF005
