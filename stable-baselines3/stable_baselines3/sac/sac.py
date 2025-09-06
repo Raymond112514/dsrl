@@ -123,7 +123,8 @@ class SAC(OffPolicyAlgorithm):
         classifier=None,
         label_buffer=None, 
         offset=0,
-        reward_type=None
+        reward_type=None,
+        train_policy_only=False
     ):
         super().__init__(
             policy,
@@ -166,6 +167,7 @@ class SAC(OffPolicyAlgorithm):
         self.action_norm_regularization = action_norm_regularization
         self.classifier = classifier
         self.offset = offset
+        self.train_policy_only = train_policy_only
 
         if _init_setup_model:
             self._setup_model()
@@ -212,6 +214,27 @@ class SAC(OffPolicyAlgorithm):
 
     def train(self, gradient_steps: int, batch_size: int = 64) -> None:
         # Switch to train mode (this affects batch norm / dropout)
+
+        if self.train_policy_only:
+            actor_losses = []
+            classifier_losses = []
+            for gradient_step in range(gradient_steps):
+                replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)
+                actor_loss = self.update_policy(replay_data.observations)
+                actor_losses.append(actor_loss)
+
+            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+                classifier_loss = self.update_classifier()
+                classifier_losses.append(classifier_loss)
+
+            self._n_updates += gradient_steps
+            self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
+            self.logger.record("train/ent_coef", 0)
+            self.logger.record("train/actor_loss", np.mean(actor_losses))
+            self.logger.record("train/critic_loss", 0)
+            self.logger.record("train/classifier_loss", np.mean(classifier_losses))
+            return
+
         self.policy.set_training_mode(True)
         # Update optimizers learning rate
         optimizers = [self.actor.optimizer, self.critic.optimizer]
@@ -386,3 +409,39 @@ class SAC(OffPolicyAlgorithm):
             polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
             #polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
         return critic_loss.item()
+
+    def update_policy(self, observations: th.Tensor) -> float:
+        self.policy.set_training_mode(True)
+        if not isinstance(observations, th.Tensor):
+            observations = th.as_tensor(observations)
+        observations = observations.to(self.device).float()
+
+        if self.ent_coef_optimizer is not None and self.log_ent_coef is not None:
+            ent_coef = th.exp(self.log_ent_coef.detach())
+        else:
+            ent_coef = self.ent_coef_tensor  # set in _setup_model() when ent_coef is not 'auto'
+
+        if self.use_sde:
+            self.actor.reset_noise()
+
+        # Actor forward: actions and log-probs for current policy
+        actions_pi, log_prob = self.actor.action_log_prob(observations)
+        log_prob = log_prob.reshape(-1, 1)
+
+        # Q-values under the current policy actions
+        f_values_pi = self.classifier.rewards(observations, actions_pi).unsqueeze(1)
+
+        # SAC actor loss (+ optional L2 regularization on actions)
+        if self.action_norm_regularization > 0:
+            actor_loss = (ent_coef * log_prob - f_values_pi).mean() \
+                     + 0.5 * self.action_norm_regularization * th.mean(actions_pi ** 2)
+        else:
+            actor_loss = (ent_coef * log_prob - f_values_pi).mean()
+
+        # Optimize actor only
+        self.actor.optimizer.zero_grad()
+        actor_loss.backward()
+        self.actor.optimizer.step()
+
+        return float(actor_loss.item())
+
