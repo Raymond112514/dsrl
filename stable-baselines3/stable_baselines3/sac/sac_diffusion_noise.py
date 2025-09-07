@@ -241,7 +241,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 
 		# Update learning rate according to lr schedule
 		self._update_learning_rate(optimizers)
-
+		classifier_losses = []
 		ent_coef_losses, ent_coefs = [], []
 		actor_losses, critic_losses, noise_critic_losses = [], [], []
 
@@ -340,7 +340,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				# Copy running stats, see GH issue #996
 				polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
 
-			if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+			if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 2 == 0:
 				classifier_loss = self.update_classifier()
 				classifier_losses.append(classifier_loss)
 

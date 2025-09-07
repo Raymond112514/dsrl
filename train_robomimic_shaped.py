@@ -190,7 +190,7 @@ def collect_rollouts(model, env, num_rollouts, max_steps, noise_critic, log_data
 				reward_total += reward
 			if all(is_success):
 				break
-		success_flag = reward_total > -max_steps
+		success_flag = is_success
 		for k in range(env.num_envs):
 			if success_flag[k]:
 				success_transitions.extend(trajectory[k])
@@ -223,7 +223,7 @@ def load_offline_data(model, offline_data_path, n_env):
 
 
 @hydra.main(
-	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_can.yaml", version_base=None
+	config_path=os.path.join(base_path, "cfg/robomimic"), config_name="dsrl_lift.yaml", version_base=None
 )
 def main(cfg: OmegaConf):
 	OmegaConf.resolve(cfg)

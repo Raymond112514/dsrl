@@ -11,7 +11,7 @@ offline_data_path: ./dppo/log/robomimic/can_test/train_offline.npz
 dppo_path: ./dppo
 normalization_path: ./dppo/log/robomimic/${env_name}/normalization.npz
 
-critic_type: dsrl_sac # options are: dsrl_na, dsrl_sac
+critic_type: dsrl_na # options are: dsrl_na, dsrl_sac
 
 seed: 1
 device: cuda:0
