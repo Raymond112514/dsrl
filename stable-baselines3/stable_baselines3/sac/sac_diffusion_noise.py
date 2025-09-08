@@ -1,10 +1,11 @@
 from typing import Any, ClassVar, Optional, TypeVar, Union
 
+
 import numpy as np
 import torch as th
-import torch
 from gymnasium import spaces
 from torch.nn import functional as F
+
 
 from stable_baselines3.common.buffers import ReplayBuffer
 from stable_baselines3.common.noise import ActionNoise
@@ -14,17 +15,16 @@ from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, Schedul
 from stable_baselines3.common.utils import get_parameters_by_name, polyak_update
 from stable_baselines3.sac.policies import Actor, CnnPolicy, MlpPolicy, MultiInputPolicy, SACPolicy
 
+
 from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, RolloutReturn, Schedule, TrainFreq, TrainFrequencyUnit
 from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
 
 
-import itertools
-
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
-def print_green(text):
-    print(f"\033[91m{text}\033[0m")
+
+
 
 class SACDiffusionNoise(OffPolicyAlgorithm):
 	"""
@@ -37,8 +37,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 	Paper: https://arxiv.org/abs/1801.01290
 	Introduction to SAC: https://spinningup.openai.com/en/latest/algorithms/sac.html
 
+
 	Note: we use double q target and not value target as discussed
 	in https://github.com/hill-a/stable-baselines/issues/270
+
 
 	:param policy: The policy model to use (MlpPolicy, CnnPolicy, ...)
 	:param env: The environment to learn from (if registered in Gym, can be str)
@@ -87,6 +89,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 	:param _init_setup_model: Whether or not to build the network at the creation of the instance
 	"""
 
+
 	policy_aliases: ClassVar[dict[str, type[BasePolicy]]] = {
 		"MlpPolicy": MlpPolicy,
 		"CnnPolicy": CnnPolicy,
@@ -97,6 +100,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 	critic: ContinuousCritic
 	critic_target: ContinuousCritic
 	critic_noise: ContinuousCritic
+
 
 	def __init__(
 		self,
@@ -131,11 +135,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		diffusion_policy=None,
 		diffusion_act_dim=None,
 		diffusion_critic_grad_steps: int = 1,
-		critic_backup_combine_type='min',
-		env_name=None,
-		label_type=None,
-		reward_model_update_freq=None,
-		exploration_model_update_freq=10
+		critic_backup_combine_type='min'
 	):
 		super().__init__(
 			policy,
@@ -165,6 +165,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			support_multi_env=True,
 		)
 
+
 		self.target_entropy = target_entropy
 		self.log_ent_coef = None  # type: Optional[th.Tensor]
 		# Entropy coefficient / Entropy temperature
@@ -180,29 +181,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.diffusion_critic_grad_steps = diffusion_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
 
-		## Reward Model
-		if env_name in EXAMPLE_RESPONSES.keys():
-			self.reward_model = RewardModel(obs_dim=OBS_DIMS[env_name]).to(self.device)
-			self.preference_model = VLMPreferenceModel(example_response=EXAMPLE_RESPONSES[env_name], 
-                                               example_frames_path=[f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_1.png",
-                                                                    f"/global/home/users/r112358/dsrl/preference/in_context_examples/{env_name}/example_2.png"],
-                                               task_description=TASK_DESCRIPTIONS[env_name])
-			print_green(f"Loaded reward model, the task is {TASK_DESCRIPTIONS[env_name]}, using gpu {self.device}")
-			print_green(f"Label_type: {label_type}, reward model update freq: {reward_model_update_freq}, exp model update freq: {exploration_model_update_freq}")
-			self.preference_buffer = PreferenceBuffer(max_size=30000, image_shape=(OBS_DIMS[env_name], ), dtype=np.float32)
-			self.dataset_iterator = itertools.cycle(self.preference_buffer)
-		self.num_calls = 0
-		self.label_type = label_type
-		assert label_type in ["no", "vlm_rewards", "rnd_bonus", "gated_rnd_bonus"]
-
-		## Exploration Model
-		if env_name is not None:
-			self.exploration_model = ExplorationModel(input_dim=OBS_DIMS[env_name], hidden_dims=[256 for _ in range(4)], output_dim=256, score_mag=2.5).to(self.device)
-			self.reward_model_update_freq = reward_model_update_freq
-			self.exploration_model_update_freq = exploration_model_update_freq
 
 		if _init_setup_model:
 			self._setup_model()
+
 
 	def _setup_model(self) -> None:
 		super()._setup_model()
@@ -219,6 +201,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			# this will also throw an error for unexpected string
 			self.target_entropy = float(self.target_entropy)
 
+
 		# The entropy coefficient or entropy can be learned automatically
 		# see Automating Entropy Adjustment for Maximum Entropy RL section
 		# of https://arxiv.org/abs/1812.05905
@@ -229,6 +212,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				init_value = float(self.ent_coef.split("_")[1])
 				assert init_value > 0.0, "The initial value of ent_coef must be greater than 0"
 
+
 			# Note: we optimize the log of the entropy coeff which is slightly different from the paper
 			# as discussed in https://github.com/rail-berkeley/softlearning/issues/37
 			self.log_ent_coef = th.log(th.ones(1, device=self.device) * init_value).requires_grad_(True)
@@ -238,7 +222,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			# this will throw an error if a malformed string (different from 'auto')
 			# is passed
 			self.ent_coef_tensor = th.tensor(float(self.ent_coef), device=self.device)
-
+		
 		policy_noise = self.policy_class(
 			self.observation_space,
 			self.action_space,
@@ -248,10 +232,12 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.critic_noise = policy_noise.critic
 		self.critic_noise = self.critic_noise.to(self.device)
 
+
 	def _create_aliases(self) -> None:
 		self.actor = self.policy.actor
 		self.critic = self.policy.critic
 		self.critic_target = self.policy.critic_target
+
 
 	def train(self, gradient_steps: int, batch_size: int = 64) -> None:
 		# Switch to train mode (this affects batch norm / dropout)
@@ -262,28 +248,35 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		if self.ent_coef_optimizer is not None:
 			optimizers += [self.ent_coef_optimizer]
 
+
 		# Update learning rate according to lr schedule
 		self._update_learning_rate(optimizers)
 
+
 		ent_coef_losses, ent_coefs = [], []
 		actor_losses, critic_losses, noise_critic_losses = [], [], []
+
 
 		if self.actor_gradient_steps < 0:
 			actor_gradient_idx = np.linspace(0, gradient_steps-1, gradient_steps, dtype=int)
 		else:
 			actor_gradient_idx = np.linspace(int(gradient_steps / self.actor_gradient_steps) - 1, gradient_steps-1, self.actor_gradient_steps, dtype=int)
 
+
 		for gradient_step in range(gradient_steps):
 			# Sample replay buffer
 			replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)  # type: ignore[union-attr]
+
 
 			# We need to sample because `log_std` may have changed between two gradient steps
 			if self.use_sde:
 				self.actor.reset_noise()
 
+
 			# Action by the current actor for the sampled state
 			actions_pi, log_prob = self.actor.action_log_prob(replay_data.observations)
 			log_prob = log_prob.reshape(-1, 1)
+
 
 			ent_coef_loss = None
 			if self.ent_coef_optimizer is not None and self.log_ent_coef is not None:
@@ -296,7 +289,9 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			else:
 				ent_coef = self.ent_coef_tensor
 
+
 			ent_coefs.append(ent_coef.item())
+
 
 			# Optimize entropy coefficient, also called
 			# entropy temperature or alpha in the paper
@@ -304,6 +299,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				self.ent_coef_optimizer.zero_grad()
 				ent_coef_loss.backward()
 				self.ent_coef_optimizer.step()
+
 
 			with th.no_grad():
 				# Select action according to policy
@@ -321,24 +317,26 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 					next_q_values = th.mean(next_q_values, dim=1, keepdim=True)
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
-                                # td error + entropy term
-				shaped_rewards = self.label_rewards(replay_data, threshold=0.1)
-    
-				target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values #(256, 1)
+				# td error + entropy term
+				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+
 
 			# Get current Q-values estimates for each critic network
 			# using action from the replay buffer
 			current_q_values = self.critic(replay_data.observations, replay_data.actions)
+
 
 			# Compute critic loss
 			critic_loss = 0.5 * sum(F.mse_loss(current_q, target_q_values) for current_q in current_q_values)
 			assert isinstance(critic_loss, th.Tensor)  # for type checker
 			critic_losses.append(critic_loss.item())  # type: ignore[union-attr]
 
+
 			# Optimize the critic
 			self.critic.optimizer.zero_grad()
 			critic_loss.backward()
 			self.critic.optimizer.step()
+
 
 			if gradient_step in actor_gradient_idx:
 				# Compute actor loss
@@ -352,16 +350,19 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 				actor_loss = (ent_coef * log_prob - min_qf_pi).mean()
 				actor_losses.append(actor_loss.item())
 
+
 				# Optimize the actor
 				self.actor.optimizer.zero_grad()
 				actor_loss.backward()
 				self.actor.optimizer.step()
+
 
 			# Update target networks
 			if gradient_step % self.target_update_interval == 0:
 				polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
 				# Copy running stats, see GH issue #996
 				polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
+
 
 		for gradient_step in range(self.diffusion_critic_grad_steps):
 			# Sample replay buffer
@@ -373,29 +374,11 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			critic_distill_loss.backward()
 			self.critic_noise.optimizer.step()
 
+
 		self.critic_noise.set_training_mode(False)
 		self._n_updates += gradient_steps
-  
-		## Generate Preference Data
-		if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % 500 == 0 and self.num_calls < 10000:
-			self.sample_preference(100)
-  
-		## Update Reward Model
-		if self.label_type in ["vlm_rewards", "gated_rnd_bonus"] and self.num_timesteps % self.reward_model_update_freq == 0 and len(self.preference_buffer) >= 100:
-			print(f"Updating reward model")
-			self.update_reward_model(n_epochs=4)
 
-		## Update Exploration Model
-		if self.label_type in ["rnd_bonus"] and self.num_timesteps % self.exploration_model_update_freq == 0:
-			print(f"Updating exploration model")
-			self.update_exploration_model(replay_data)
-   
-		## Save Model
-		if self.num_timesteps % 1000 == 0:
-			print(f"Num Timesteps: {self.num_timesteps}, Num Calls: {self.num_calls}")
-			print(f"Rewards: {shaped_rewards}")
-			#self.reward_model.save("pretrained_square_trained_reward_model.pth")
-   
+
 		self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
 		self.logger.record("train/ent_coef", np.mean(ent_coefs))
 		self.logger.record("train/actor_loss", np.mean(actor_losses))
@@ -404,66 +387,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		if len(ent_coef_losses) > 0:
 			self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
 
-	def sample_preference(self, n_samples):
-		replay_data = self.replay_buffer.sample(256, env=self._vec_normalize_env)
-		obs_front = replay_data.images[:, :128, :, :]
-		obs_wrist = replay_data.images[:, 128:, :, :]
-		obs = torch.cat([obs_front, obs_wrist], dim=2)
-		obs = obs.detach().cpu().numpy()
-		state = replay_data.observations.detach().cpu().numpy()
-		for preference in self.preference_model.sample_preference(obs, state, num_samples=n_samples):
-			self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
-		self.num_calls += n_samples
 
-	def label_rewards(self, replay_data, threshold):
-		if self.label_type == "no":
-			return self.dont_label_rewards(replay_data)
-		elif self.label_type == "vlm_rewards":
-			return self.label_rewards_with_vlm_rewards(replay_data)
-		elif self.label_type == "rnd_bonus":
-			return self.label_rewards_with_rnd_bonus(replay_data)
-		elif self.label_type == "gated_rnd_bonus":
-			return self.label_rewards_with_gated_rnd_bonus(replay_data, threshold=threshold)
-		else:
-			return None
 
-	def dont_label_rewards(self, replay_data):
-		return 1 * replay_data.rewards
-
-	def label_rewards_with_vlm_rewards(self, replay_data):
-		state = replay_data.observations
-		rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
-		rewards_est = torch.from_numpy(rewards_est).unsqueeze(-1).to(self.device).float()
-		shaped_rewards = rewards_est + 1 * replay_data.rewards
-		return shaped_rewards
-
-	def label_rewards_with_rnd_bonus(self, replay_data):
-		state = replay_data.observations
-		exp_bonus = self.exploration_model.get_score(state)
-		exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
-		shaped_rewards = exp_bonus + 1 * replay_data.rewards 
-		return shaped_rewards
-
-	def label_rewards_with_gated_rnd_bonus(self, replay_data, threshold):
-		state = replay_data.observations
-		rewards_est, _ = self.reward_model.get_rewards(state, batch_size=512)
-		exp_bonus = self.exploration_model.get_score(state)
-		mask = rewards_est > threshold
-		exp_bonus = torch.from_numpy(exp_bonus).unsqueeze(-1).to(self.device).float()
-		mask = torch.from_numpy(mask).unsqueeze(-1).to(self.device).float()
-		shaped_rewards = mask * exp_bonus + 1 * replay_data.rewards
-		return shaped_rewards
-
-	def update_reward_model(self, n_epochs):
-		for _ in range(n_epochs):
-			segment0, segment1, preference = next(self.dataset_iterator)
-			reward_model_losses = self.reward_model.update_all_heads(segment0, segment1, preference)
-		self.logger.record("train/reward_model_loss", np.mean(reward_model_losses))
-
-	def update_exploration_model(self, replay_data):
-		state = replay_data.observations
-		exploration_loss = self.exploration_model.update(state)
-		self.logger.record("train/exploration_model_loss", exploration_loss)
 
 	def update_noise_critic(self, replay_data):
 		with th.no_grad():
@@ -484,6 +409,8 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		return critic_distill_loss
 
 
+
+
 	def learn(
 		self: SelfSAC,
 		total_timesteps: int,
@@ -502,8 +429,10 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			progress_bar=progress_bar,
 		)
 
+
 	def _excluded_save_params(self) -> list[str]:
 		return super()._excluded_save_params() + ["actor", "critic", "critic_target"]  # noqa: RUF005
+
 
 	def _get_torch_save_params(self) -> tuple[list[str], list[str]]:
 		state_dicts = ["policy", "actor.optimizer", "critic.optimizer", "critic_noise"]
@@ -527,6 +456,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		or sampling a random action (from a uniform distribution over the action space)
 		or by adding noise to the deterministic output.
 
+
 		:param action_noise: Action noise that will be used for exploration
 			Required for deterministic policy (e.g. TD3). This can also be used
 			in addition to the stochastic policy for SAC.
@@ -547,13 +477,16 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			assert self._last_obs is not None, "self._last_obs was not set"
 			unscaled_action, _ = self.predict(self._last_obs, deterministic=False)
 
+
 		# Rescale the action from [low, high] to [-1, 1]
 		if isinstance(self.action_space, spaces.Box):
 			scaled_action = self.policy.scale_action(unscaled_action)
 
+
 			# Add noise to the action (improve exploration)
 			if action_noise is not None:
 				scaled_action = np.clip(scaled_action + action_noise(), -1, 1)
+
 
 			# We store the scaled action in the buffer
 			buffer_action = scaled_action
@@ -571,6 +504,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		action = action.cpu().numpy()
 		buffer_action = action
 		return action, buffer_action
+
 
 	def predict_diffused(
 		self,
@@ -597,3 +531,4 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		action = action.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim)
 		action = action.cpu().numpy()
 		return action, predict_second_return
+

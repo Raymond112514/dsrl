@@ -164,7 +164,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		super().__init__(env)
 		# self.agent_path = '../diffusion-policy-libero/bc_finetune/FINAL_bc_ac1_resnet18_onlyimcond_iter150k_seed20347'
 		# self.agent_path = '../diffusion-policy-libero/bc_finetune/FINAL_bc_ac4_resnet18_onlyimcond_iter150k_seed20355'
-		self.agent_path = '/global/home/users/r112358/dsrl/checkpoints/FINAL_bc_ac10_resnet18_onlyimcond_iter150k_seed20346' #'../diffusion-policy-libero/bc_finetune/FINAL_bc_ac20_resnet18_onlyimcond_iter150k_seed20355'
+		self.agent_path = '/global/home/users/r112358/dsrl/checkpoints/FINAL_bc_ac10_resnet18_onlyimcond_iter150k_seed20346'
 		self.policy_ac_chunk = 10
 		
 		self.action_mode = action_mode
