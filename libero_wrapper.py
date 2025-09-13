@@ -206,9 +206,9 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.env = env
 		self.device = 0
 		self.task = task
+		self.num_env = num_env
 		self.load_diffusion_policy()
 		self.obs = None
-		self.num_env = num_env
 		self.noise_state = noise_state
 		self.standard_actions = standard_actions
 		self.cfg = cfg
@@ -243,6 +243,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		task = all_embeddings[self.task.language.encode('utf-8')]
 		self.task_embed = torch.tensor(task).to(dtype=torch.float32, device=self.device)
 		self.task_embed = self.task_embed[None]
+		self.task_embed = self.task_embed.repeat(self.num_env, 1)
 
 	def step_async(self, actions):
 		if not self.standard_actions:
