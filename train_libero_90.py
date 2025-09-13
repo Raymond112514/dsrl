@@ -40,7 +40,7 @@ from wandb.integration.sb3 import WandbCallback
 MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
-	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
+	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=5, verbose=0, max_steps=-1):
 		super().__init__(verbose)
 		self.log_freq = log_freq
 		self.episode_rewards = []
@@ -212,7 +212,7 @@ def main(args):
 	obs_modality = cfg.data.obs.modality
 	ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
-	env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
+	env = make_vec_env(make_env, n_envs=4, vec_env_cls=SubprocVecEnv)
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg, 
 		num_env=num_env, 
@@ -290,7 +290,7 @@ def main(args):
 		save_vecnormalize=True,
 	)
 
-	num_env_eval = 1
+	num_env_eval = 4
 	eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, 
 		cfg=cfg, 
@@ -336,7 +336,7 @@ def parse_args():
 	parser.add_argument("--standard_actions", action="store_true", help="If true, just runs normal RL (not RL through the diffusion policy)")
 	parser.add_argument("--noise_state", action="store_true", help="If true, also gives the noise-space policy some random gaussian noise as input, so it can randomize its behavior")
 	parser.add_argument("--task_id", type=int, default=0, help="Libero task index (the results I was showing are on task 67)")
-	parser.add_argument("--num_env", type=int, default=1, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
+	parser.add_argument("--num_env", type=int, default=4, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
 	parser.add_argument("--lr", type=float, default=3e-4)
 	parser.add_argument("--seed", type=int, default=42)
 	parser.add_argument("--batch_size", type=int, default=256)

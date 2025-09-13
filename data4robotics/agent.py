@@ -293,10 +293,7 @@ class BaseAgent(nn.Module):
                     token_names.append('state')
                 if self.task_conditioning:
                     obs_task_text = data['task']
-                    #print(obs_task_text.shape)
-                    #print(self._task_text_proc)
                     obs_task_text_token = self._task_text_proc(obs_task_text)[:, None]
-                    #print(obs_task_text_token.shape)
                     if tokens is not None:
                         tokens = torch.cat((tokens, obs_task_text_token), 1)
                     else:
