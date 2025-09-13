@@ -51,7 +51,7 @@ def raw_obs_to_tensor_obs(obs, cfg):
 
 
 class LiberoGymEnvWrapper(gymnasium.Env):
-	def __init__(self, env, init_states=None, action_mag=3):
+	def __init__(self, env, init_states=None, action_mag=3, max_steps=300):
 		# super().__init__()
 		super(LiberoGymEnvWrapper, self).__init__() 
 		self.env = env
@@ -71,7 +71,7 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.num_envs = 1
 		self.count = 0
 		self.init_states = init_states
-		self.max_steps = 300
+		self.max_steps = max_steps
 		self.im_count = 0
 		# self.observation_space = env.observation_space
 		# self.action_space = env.action_space
@@ -236,7 +236,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		save_dict = torch.load(path + '/model.ckpt', map_location=f'cuda:{self.device}')
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
-		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		# with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		with open('/home/ajwagen/research/exploratory_bc/diffusion-policy-libero/data_buffers/libero_commands_bert_embeddings.pkl', 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
 		task = all_embeddings[self.task.language.encode('utf-8')]
@@ -355,8 +356,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		if self.action_mode == 'standard':
 			if self.action_horizon == 1:
 				action_diffusion = action_diffusion[:,0]
-			# if self.action_play_horizon < self.policy_ac_chunk:
-				# action_diffusion = action_diffusion[:, :self.action_play_horizon]
 		elif self.action_mode == 'repeat':
 			if self.action_horizon > 1:
 				action_diffusion = action_diffusion[:, :self.action_horizon]
@@ -366,11 +365,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		obs, reward, done, info = self.venv.step_wait()
 		obs, im_tokens = self.process_obs(obs)
 		self.im_tokens = im_tokens
-
-		# action_diffusion2 = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
-		# diff = np.linalg.norm(action_diffusion - action_diffusion2, axis=(1,2))
-		# diff = diff / np.linalg.norm(action_diffusion, axis=(1,2))
-		# print(diff.max(), diff.mean(), diff.min())
 
 		reward = reward - 1
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)

@@ -1,0 +1,72 @@
+defaults:
+  - _self_
+hydra:
+  run:  
+    dir: ${logdir}
+
+name: dsrl
+job_id: null
+slurm_job_id: null
+logdir: ./logs/libero/${name}/
+
+base_policy_path: /home/ajwagen/research/exploratory_bc/diffusion-policy-libero/libero_edp/object_ac4_base_5traj_iter50k
+
+critic_type: standard # standard (DSRL-SAC), diffusion_noise (DSRL-NA)
+
+seed: 100
+device: cuda:0
+use_wandb: True
+horizon_steps: 4 # action chunk length
+act_steps: ${horizon_steps} 
+act_play: ${horizon_steps}
+deterministic_eval: False
+total_timesteps: 100000
+
+save_model_interval: 100
+save_replay_buffer: True
+eval_interval: 1000
+num_evals: 1
+
+env:
+  n_envs:  1
+  n_eval_envs: 1
+  task_id: 0
+  max_episode_steps: 300
+  libero_suite: libero_object # libero_90, libero_object 
+
+wandb:
+  project: libero-edp-dsrl
+  wandb_group: test_libero
+  wandb_id: null
+
+train:
+  tau: 0.005 #Target update rate
+  actor_lr: 3e-4
+  batch_size: 256
+  train_freq: 1 #Update model after this many environment steps
+  ep_train_freq: False #If true, train_freq is in episodes instead of environment steps
+  utd: 2
+  activation: tanh
+  use_layer_norm: 1 #Number of layer norm modules to add to the policy network (typically just set to 1 if you want layernorm)
+  layer_size: 2048
+  num_layers: 3
+  discount: 0.999
+  ent_coef: -1
+  target_ent: 0.0
+  init_rollouts: 3 #Number of rollouts of standard diffusion policy to collect for replay buffer before training starts
+  init_train_steps: 0 #Number of training steps to take on the initial rollouts before full training starts
+  actor_gradient_steps: -1 #If > 0, at every update, this many gradient steps will be taken on the actor (otherwise takes utd many)
+  n_critics: 2 #Number of critic Q networks
+  action_magnitude: 1.5 #Maximum action magnitude in noise action space
+  critic_backup_combine_type: min
+  noise_critic_grad_steps: 10 # if noise_critic_intersperse False, total number of gradient steps to take when fitting noise critic every time train is called, otherwise total number of steps to take per UTD loop
+
+  # unused settings
+  standard_gauss_init: False #If true, noise policy will initialize so that it produces a standard gaussian distribution
+  noise_state: False #If true, also gives the noise-space policy some random gaussian noise as input, so it can randomize its behavior
+  offline_mix_ratio: 0 #If > 0, this ratio of each batch will be sampled from the initial rollout data
+  action_norm_regularization: 0
+  critic_target_ema: False
+  critic_distill_policy_noise: False # if true, when running with noise critic, will evaluate critic at actions policy currently plays
+  noise_critic_intersperse: False # if true, will update the noise critic within the main update loop instead of waiting until the end
+

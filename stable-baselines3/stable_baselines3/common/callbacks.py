@@ -282,6 +282,7 @@ class CheckpointCallback(BaseCallback):
         name_prefix: str = "rl_model",
         save_replay_buffer: bool = False,
         save_vecnormalize: bool = False,
+        save_diffusion_policy: bool = False,
         verbose: int = 0,
     ):
         super().__init__(verbose)
@@ -290,6 +291,8 @@ class CheckpointCallback(BaseCallback):
         self.name_prefix = name_prefix
         self.save_replay_buffer = save_replay_buffer
         self.save_vecnormalize = save_vecnormalize
+        self.save_diffusion_policy = save_diffusion_policy
+        self.init_timesteps = 0
 
     def _init_callback(self) -> None:
         # Create folder if needed
@@ -305,10 +308,13 @@ class CheckpointCallback(BaseCallback):
         :param extension: Checkpoint file extension (zip for model, pkl for others)
         :return: Path to the checkpoint
         """
-        return os.path.join(self.save_path, f"{self.name_prefix}_{checkpoint_type}{self.num_timesteps}_steps.{extension}")
+        time = self.init_timesteps + self.num_timesteps
+        print('logging timesteps', self.init_timesteps, self.num_timesteps, time)
+        return os.path.join(self.save_path, f"{self.name_prefix}_{checkpoint_type}{time}_steps.{extension}")
 
     def _on_step(self) -> bool:
         if self.n_calls % self.save_freq == 0:
+            self._cleanup_old_checkpoints()
             model_path = self._checkpoint_path(extension="zip")
             self.model.save(model_path)
             if self.verbose >= 2:
@@ -328,7 +334,68 @@ class CheckpointCallback(BaseCallback):
                 if self.verbose >= 2:
                     print(f"Saving model VecNormalize to {vec_normalize_path}")
 
+            if self.save_diffusion_policy and hasattr(self.model, "diffusion_policy"):
+                path = self._checkpoint_path("diffusion_policy_", extension="pt")
+                self.model.diffusion_policy.save_model(path)
         return True
+    
+    def _on_init_train_step(self):
+        self.init_timesteps += self.model.gradient_steps
+        self.n_calls += 1
+        return self._on_step()
+    
+    def _cleanup_old_checkpoints(self) -> None:
+        """Delete all existing checkpoint files before saving new ones"""
+        if self.save_path is None:
+            return
+        
+        import glob
+        
+        # Delete old model checkpoints
+        old_models = glob.glob(os.path.join(self.save_path, f"{self.name_prefix}_*_steps.zip"))
+        for old_model in old_models:
+            try:
+                os.remove(old_model)
+                if self.verbose >= 2:
+                    print(f"Deleted old model checkpoint: {old_model}")
+            except OSError as e:
+                if self.verbose >= 1:
+                    print(f"Could not delete {old_model}: {e}")
+        
+        # Delete old replay buffer checkpoints
+        if self.save_replay_buffer:
+            old_buffers = glob.glob(os.path.join(self.save_path, f"{self.name_prefix}_replay_buffer_*_steps.pkl"))
+            for old_buffer in old_buffers:
+                try:
+                    os.remove(old_buffer)
+                    if self.verbose >= 2:
+                        print(f"Deleted old replay buffer checkpoint: {old_buffer}")
+                except OSError as e:
+                    if self.verbose >= 1:
+                        print(f"Could not delete {old_buffer}: {e}")
+        
+        # Delete old vecnormalize checkpoints
+        if self.save_vecnormalize:
+            old_vecnorms = glob.glob(os.path.join(self.save_path, f"{self.name_prefix}_vecnormalize_*_steps.pkl"))
+            for old_vecnorm in old_vecnorms:
+                try:
+                    os.remove(old_vecnorm)
+                    if self.verbose >= 2:
+                        print(f"Deleted old vecnormalize checkpoint: {old_vecnorm}")
+                except OSError as e:
+                    if self.verbose >= 1:
+                        print(f"Could not delete {old_vecnorm}: {e}")
+
+        if self.save_diffusion_policy:
+            old_buffers = glob.glob(os.path.join(self.save_path, f"{self.name_prefix}_diffusion_policy_*_steps.pt"))
+            for old_buffer in old_buffers:
+                try:
+                    os.remove(old_buffer)
+                    if self.verbose >= 2:
+                        print(f"Deleted old replay buffer checkpoint: {old_buffer}")
+                except OSError as e:
+                    if self.verbose >= 1:
+                        print(f"Could not delete {old_buffer}: {e}")
 
 
 class ConvertCallback(BaseCallback):
