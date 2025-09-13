@@ -112,6 +112,7 @@ class BaseAgent(nn.Module):
         self.split_obs_tokens = split_obs_tokens
 
         # handle obs tokenization strategies
+        print(self._token_dim)
         if use_obs == "add_token":
             self._obs_strat = "add_token"
             self._n_tokens += 1
@@ -292,7 +293,10 @@ class BaseAgent(nn.Module):
                     token_names.append('state')
                 if self.task_conditioning:
                     obs_task_text = data['task']
+                    #print(obs_task_text.shape)
+                    #print(self._task_text_proc)
                     obs_task_text_token = self._task_text_proc(obs_task_text)[:, None]
+                    #print(obs_task_text_token.shape)
                     if tokens is not None:
                         tokens = torch.cat((tokens, obs_task_text_token), 1)
                     else:

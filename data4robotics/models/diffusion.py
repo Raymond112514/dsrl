@@ -627,7 +627,7 @@ class DiffusionTransformerAgent(BaseAgent):
         use_film=False,
         noise_policy=False,
         task_text_dim=0,
-        history_data_type=None,
+        hist_data_type=None,
         split_obs_tokens=False,
     ):
         if imfeat:
@@ -1242,9 +1242,11 @@ class DiffusionTransformerAgent(BaseAgent):
             B, device = obs.shape[0], obs.device
         else:
             B, device = imfeat.shape[0], imfeat.device
+        #import pdb; pdb.set_trace()
         data = dict(imgs=imgs, obs=obs, rtg=rtg, hist_feat=hist_feat, hist_len=hist_len, state_feat=state_feat, 
                     hist_dg=hist_dg, state_feat_dg=state_feat_dg, traj_len=traj_len, task=task, timestep=timestep,
                     randmaskprob=randmaskprob, imfeat=imfeat)
+        #print(task)
         s_t, _, _, imfeat = self.tokenize_obs(data)
 
         # set number of steps
