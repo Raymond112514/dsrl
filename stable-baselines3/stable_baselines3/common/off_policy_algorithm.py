@@ -568,7 +568,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
-
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
 

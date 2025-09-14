@@ -248,6 +248,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 				
 			# Apply the diffusion model to modify actions
 			if not self.standard_actions:
+				print(f"Step async: {actions.shape}")
 				diffused_actions = self.agent.diffuse_noise(
 					actions,
 					None, 
@@ -281,7 +282,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 		for i in range(len(infos)):
 			if 'terminal_observation' in infos[i].keys():
-				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None])
+				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None], update_state=False)
 				infos[i]['terminal_observation'] = term_obs.flatten().detach().cpu().numpy()
 		self.count += 1
 		return obs_out.detach().cpu().numpy(), rewards, dones, infos
@@ -321,7 +322,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.count = 0
 		return obs_out.detach().cpu().numpy()
 	
-	def process_obs(self, obs):
+	def process_obs(self, obs, update_state=True):
 		new_obs = {}
 		new_obs['agentview_image'] = obs[:,:128*128*3].reshape(-1, 128, 128, 3).astype('uint8')
 		new_obs['robot0_eye_in_hand_image'] = obs[:,128*128*3:2*128*128*3].reshape(-1, 128, 128, 3).astype('uint8')
@@ -331,7 +332,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		new_obs = {'cam0': data['obs']['agentview_rgb'] * 255, 'cam1': data['obs']['eye_in_hand_rgb'] * 255}
 		imgs = self._proc_images(new_obs)
 		self.imgs = imgs
-		self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
+		if update_state:
+		    self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
 		im_tokens = self.agent.get_imfeat(imgs)
 		imfeat = im_tokens.view(im_tokens.size(0), -1)
 		return imfeat, im_tokens
