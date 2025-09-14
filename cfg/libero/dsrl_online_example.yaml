@@ -15,7 +15,7 @@ critic_type: standard # standard (DSRL-SAC), diffusion_noise (DSRL-NA)
 
 seed: 100
 device: cuda:0
-use_wandb: True
+use_wandb: False
 horizon_steps: 4 # action chunk length
 act_steps: ${horizon_steps} 
 act_play: ${horizon_steps}

@@ -150,6 +150,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			  action_horizon=-1, 
 			  task=-1,
 			  agent_path=None,
+			  proprio_obs=False,
 	):
 		super().__init__(env)
 		if agent_path is not None:
@@ -162,29 +163,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			self.policy_ac_chunk = 4
 		
 		self.action_mode = action_mode
-		if self.action_mode == 'standard':
-			if action_horizon < 0:
-				self.action_horizon = self.policy_ac_chunk
-			else:
-				self.action_horizon = action_horizon
-			action_len = self.action_horizon
-		elif self.action_mode == 'repeat':
-			if action_horizon < 0:
-				self.action_horizon = 1
-				action_len = 1
-			else:
-				self.action_horizon = action_horizon
-				action_len = action_horizon + 1
-		elif self.action_mode == 'interpolate':
-			if action_horizon < 0:
-				self.action_horizon = self.policy_ac_chunk
-				action_len = 1
-			else:
-				self.action_horizon = action_horizon
-				action_len = action_horizon 
-		elif self.action_mode == 'repeat_constant':
-			self.action_horizon = 1
-			action_len = 1
+		if action_horizon < 0:
+			self.action_horizon = self.policy_ac_chunk
+		else:
+			self.action_horizon = action_horizon
+		action_len = self.action_horizon
 		if standard_actions:
 			action_mag = 1
 		action_space = spaces.Box(
@@ -197,12 +180,15 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		obs_dim = 512*2
 		if noise_state:
 			obs_dim += 7*self.action_horizon
+		if proprio_obs:
+			obs_dim += 9
 		observation_space = spaces.Box(
 			low=-np.inf*np.ones(obs_dim),
 			high=np.inf*np.ones(obs_dim),
 			dtype=np.float32
 		)
 		self.observation_space = observation_space
+		self.proprio_obs = proprio_obs
 		self.env = env
 		self.device = 0
 		self.task = task
@@ -250,30 +236,15 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			# Convert to tensor and apply preprocessing
 			actions = torch.tensor(actions, device=self.device, dtype=torch.float32)
 			# actions = torch.randn_like(actions)
-			if self.action_mode == 'standard':
-				if self.action_horizon > 1:
-					actions = actions.view(-1, self.action_horizon, 7)
-					if self.action_horizon < self.policy_ac_chunk:
-						uncontrolled_actions = torch.randn(actions.shape[0], self.policy_ac_chunk - self.action_horizon, 7).to(device=self.device)
-						actions = torch.cat((actions, uncontrolled_actions), dim=1)
-				else:
-					if len(actions.shape) == 1:
-						actions = actions.unsqueeze(0)
-					actions = actions[:,None] 
-			elif 'repeat' in self.action_mode:
-				if self.action_horizon > 1:
-					actions = actions.view(-1, self.action_horizon+1, 7)
-					actions_repeat = actions[:, -1]
-					actions_repeat = actions_repeat[:, None].repeat((1, self.policy_ac_chunk - self.action_horizon - 1, 1))
-					actions = torch.cat((actions, actions_repeat), dim=1)
-				else:
-					actions = actions[:,None].repeat((1, self.policy_ac_chunk, 1))
-			elif self.action_mode == 'interpolate':
+			if self.action_horizon > 1:
 				actions = actions.view(-1, self.action_horizon, 7)
-				if self.action_horizon > 1:
-					actions = self._interpolate(actions, self.policy_ac_chunk)
-				else:
-					actions = actions[:,None].repeat((1, self.policy_ac_chunk, 1))
+				if self.action_horizon < self.policy_ac_chunk:
+					uncontrolled_actions = torch.randn(actions.shape[0], self.policy_ac_chunk - self.action_horizon, 7).to(device=self.device)
+					actions = torch.cat((actions, uncontrolled_actions), dim=1)
+			else:
+				if len(actions.shape) == 1:
+					actions = actions.unsqueeze(0)
+				actions = actions[:,None] 
 				
 			# Apply the diffusion model to modify actions
 			if not self.standard_actions:
@@ -284,16 +255,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 					imfeat=self.im_tokens,
 					task=self.task_embed,
 				).detach().cpu().numpy()
-				if self.action_mode == 'standard':
-					if self.action_horizon == 1:
-						diffused_actions = diffused_actions[:,0]
-					# if self.action_play_horizon < self.action_horizon:
-						# diffused_actions = diffused_actions[:, :self.action_play_horizon]
-				elif self.action_mode == 'repeat':
-					if self.action_horizon > 1:
-						diffused_actions = diffused_actions[:, :self.action_horizon]
-					else:
-						diffused_actions = diffused_actions[:,:1]
+				if self.action_horizon == 1:
+					diffused_actions = diffused_actions[:,0]
 			else:
 				diffused_actions = actions
 			# Pass the diffused actions to the underlying VecEnv
@@ -320,48 +283,18 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			if 'terminal_observation' in infos[i].keys():
 				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None])
 				infos[i]['terminal_observation'] = term_obs.flatten().detach().cpu().numpy()
-				if self.noise_state:
-					new_noise = np.random.randn(7*self.action_horizon)
-					infos[i]['terminal_observation'] = np.concatenate((infos[i]['terminal_observation'], new_noise), axis=0)
 		self.count += 1
 		return obs_out.detach().cpu().numpy(), rewards, dones, infos
 
 	def step_rand(self):
-		if self.action_mode == 'standard':
-			action = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
-			action_out = action.detach().cpu().numpy()
-			if self.action_horizon < self.policy_ac_chunk:
-				action_out = action_out[:, :self.action_horizon]
-		elif 'repeat' in self.action_mode:
-			if self.action_horizon > 1:
-				action_repeat = torch.randn(self.num_env, 1, 7).to(device=self.device)
-				action_repeat = action_repeat.repeat((1, self.policy_ac_chunk - self.action_horizon, 1))
-				action = torch.randn(self.num_env, self.action_horizon, 7).to(device=self.device)
-				action = torch.cat((action, action_repeat), dim=1)
-			else:
-				action = torch.randn(self.num_env, 1, 7).to(device=self.device)
-				action = action.repeat((1, self.policy_ac_chunk, 1))
-			action_out = action.detach().cpu().numpy()
-			if self.action_horizon > 1:
-				action_out = action_out[:, :self.action_horizon+1]
-			else:
-				action_out = action_out[:,:1]
-		elif self.action_mode == 'interpolate':
-			action = torch.randn(self.num_env, self.action_horizon, 7).to(device=self.device)
-			action_out = action.detach().cpu().numpy()
-			if self.action_horizon > 1:
-				action = self._interpolate(action, self.policy_ac_chunk)
-			else:
-				action = action[:,None].repeat((1, self.policy_ac_chunk, 1))
+		action = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
+		action_out = action.detach().cpu().numpy()
+		if self.action_horizon < self.policy_ac_chunk:
+			action_out = action_out[:, :self.action_horizon]
 		action_diffusion = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
-		if self.action_mode == 'standard':
-			if self.action_horizon == 1:
-				action_diffusion = action_diffusion[:,0]
-		elif self.action_mode == 'repeat':
-			if self.action_horizon > 1:
-				action_diffusion = action_diffusion[:, :self.action_horizon]
-			else:
-				action_diffusion = action_diffusion[:,:1]
+		if self.action_horizon == 1:
+			action_diffusion = action_diffusion[:,0]
+		
 		self.venv.step_async(action_diffusion)
 		obs, reward, done, info = self.venv.step_wait()
 		obs, im_tokens = self.process_obs(obs)
@@ -369,10 +302,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 		reward = reward - 1
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
-		if self.noise_state:
-			obs_out = torch.cat((self.obs, action.reshape(-1, 7*self.action_horizon)), dim=1)
-		else:
-			obs_out = self.obs
+		obs_out = self.obs
 		if self.standard_actions:
 			action_out = action_diffusion
 		self.count += 1
@@ -424,58 +354,4 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 					torch_imgs[f"cam{i}"] = torch.cat((torch_imgs[f"cam{i}"], rgb_img[None]), 0)                 
 		return torch_imgs
 	
-	def _interpolate(self, input_tensor, T):
-		"""
-		Interpolate a tensor of shape (m, n, d) to shape (m, T, d).
-		
-		The original elements are evenly spaced in the output tensor,
-		with linear interpolation for values between them.
-		
-		Args:
-			input_tensor: torch.Tensor of shape (m, n, d)
-			T: Target length (must be >= n)
-			
-		Returns:
-			torch.Tensor of shape (m, T, d)
-		"""
-		m, n, d = input_tensor.shape
-		
-		if T < n:
-			raise ValueError(f"Target length T ({T}) must be >= input length n ({n})")
-		
-		if T == n:
-			return input_tensor
-		
-		# Create output tensor
-		device = input_tensor.device
-		dtype = input_tensor.dtype
-		output_tensor = torch.zeros((m, T, d), dtype=dtype, device=device)
-		
-		# Calculate indices where original elements will be placed
-		indices = torch.linspace(0, T-1, n).round().long().to(device)
-		
-		# Place original elements in the output tensor
-		for i in range(n):
-			output_tensor[:, indices[i], :] = input_tensor[:, i, :]
-		# Perform linear interpolation between placed elements
-		for i in range(n-1):
-			start_idx = indices[i]
-			end_idx = indices[i+1]
-			
-			if end_idx - start_idx <= 1:
-				continue
-			
-			# Get positions to interpolate
-			positions = torch.arange(start_idx+1, end_idx, device=device)
-			
-			# Calculate interpolation weights
-			weights = (positions - start_idx).float() / (end_idx - start_idx)
-			weights = weights.view(1, -1, 1)  # Shape for broadcasting
-			
-			# Get values at the endpoints
-			start_vals = input_tensor[:, i, :].unsqueeze(1)
-			end_vals = input_tensor[:, i+1, :].unsqueeze(1)
-			
-			# Linear interpolation
-			output_tensor[:, start_idx+1:end_idx, :] = (1 - weights) * start_vals + weights * end_vals
-		return output_tensor
+	
