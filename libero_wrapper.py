@@ -167,8 +167,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		else:
 			self.action_horizon = action_horizon
 		action_len = self.action_horizon
-		if standard_actions:
-			action_mag = 1
+		# if standard_actions:
+			# action_mag = 1
 		action_space = spaces.Box(
 			low=-action_mag*np.ones(7*action_len),
 			high=action_mag*np.ones(7*action_len),
