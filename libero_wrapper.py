@@ -162,7 +162,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		else:
 			self.policy_ac_chunk = 4
 		
-		self.action_mode = action_mode
 		if action_horizon < 0:
 			self.action_horizon = self.policy_ac_chunk
 		else:
@@ -178,8 +177,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.action_space = action_space
 
 		obs_dim = 512*2
-		if noise_state:
-			obs_dim += 7*self.action_horizon
 		if proprio_obs:
 			obs_dim += 9
 		observation_space = spaces.Box(
@@ -195,7 +192,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.num_env = num_env
 		self.load_diffusion_policy()
 		self.obs = None
-		self.noise_state = noise_state
 		self.standard_actions = standard_actions
 		self.cfg = cfg
 		self.img_keys = ['cam0', 'cam1']
@@ -230,6 +226,10 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.task_embed = torch.tensor(task).to(dtype=torch.float32, device=self.device)
 		self.task_embed = self.task_embed[None]
 		self.task_embed = self.task_embed.repeat(self.num_env, 1)
+	
+	def get_diffusion_policy(self):
+		diffusion_policy = DiffusionPolicyWrapper(self.agent, self.task_embed)
+		return diffusion_policy, self.policy_ac_chunk, 7
 
 	def step_async(self, actions):
 		if not self.standard_actions:
@@ -247,22 +247,20 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 				actions = actions[:,None] 
 				
 			# Apply the diffusion model to modify actions
-			if not self.standard_actions:
-				print(f"Step async: {actions.shape}")
-				diffused_actions = self.agent.diffuse_noise(
-					actions,
-					None, 
-					self.proprio,
-					imfeat=self.im_tokens,
-					task=self.task_embed,
-				).detach().cpu().numpy()
-				if self.action_horizon == 1:
-					diffused_actions = diffused_actions[:,0]
-			else:
-				diffused_actions = actions
+			diffused_actions = self.agent.diffuse_noise(
+				actions,
+				None, 
+				self.proprio,
+				imfeat=self.im_tokens,
+				task=self.task_embed,
+			).detach().cpu().numpy()
+			if self.action_horizon == 1:
+				diffused_actions = diffused_actions[:,0]
+			
 			# Pass the diffused actions to the underlying VecEnv
 			self.venv.step_async(diffused_actions)
 		else:
+			actions = actions.reshape(-1, self.action_horizon, 7)
 			self.venv.step_async(actions)
 
 	def step_wait(self):
@@ -275,10 +273,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
 		self.noise = torch.randn(self.obs.shape[0], 7*self.action_horizon, device=self.device, dtype=torch.float32)
-		if self.noise_state:
-			obs_out = torch.cat((self.obs, self.noise), dim=1)
-		else:
-			obs_out = self.obs
+		obs_out = self.obs
 
 		for i in range(len(infos)):
 			if 'terminal_observation' in infos[i].keys():
@@ -315,10 +310,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
 		self.noise = torch.randn(self.obs.shape[0], 7*self.action_horizon, device=self.device, dtype=torch.float32)
-		if self.noise_state:
-			obs_out = torch.cat((self.obs, self.noise), dim=1)
-		else:
-			obs_out = self.obs
+		obs_out = self.obs
 		self.count = 0
 		return obs_out.detach().cpu().numpy()
 	
@@ -333,9 +325,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		imgs = self._proc_images(new_obs)
 		self.imgs = imgs
 		if update_state:
-		    self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
+			self.proprio = torch.cat((data['obs']['gripper_states'], data['obs']['joint_states']), dim=1).to(device=self.device)
 		im_tokens = self.agent.get_imfeat(imgs)
 		imfeat = im_tokens.view(im_tokens.size(0), -1)
+		if self.proprio_obs:
+			imfeat = torch.cat((imfeat, self.proprio), dim=1)
 		return imfeat, im_tokens
 
 	def _proc_images(self, img_dict, size=(128, 128)):
@@ -357,3 +351,31 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		return torch_imgs
 	
 	
+class SamplesContainer:
+    def __init__(self, trajectories):
+        self.trajectories = torch.tensor(trajectories)
+
+class DiffusionPolicyWrapper:
+	def __init__(
+		self,
+		agent,
+		task_embed,
+	):
+		self.agent = agent
+		self.task_embed = task_embed
+
+	def __call__(self, cond, deterministic=False):
+		action = cond['noise_action']
+		proprio = cond['state'][:,-9:]
+		im_tokens = cond['state'][:,:-9]
+		im_tokens = im_tokens.view(im_tokens.size(0), 2, 512)
+		if cond['noise_action'].shape[0] > 1:
+			task_embed = self.task_embed.repeat(cond['noise_action'].shape[0], 1)
+		else:
+			task_embed = self.task_embed
+		action_diffusion = self.agent.diffuse_noise(action, None, proprio, imfeat=im_tokens, task=task_embed).detach()
+		# action_diffusion = action_diffusion.reshape(action_diffusion.size(0), -1)
+		action_diffusion = SamplesContainer(action_diffusion)
+		return action_diffusion
+		
+		# proprio [1, 9], im_tokens [1, 2, 512], task_embed [1, 768], action = [1, 4, 7]

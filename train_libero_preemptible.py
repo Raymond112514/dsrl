@@ -381,7 +381,8 @@ def main(cfg: OmegaConf):
 		action_mode="standard",
 		action_horizon=cfg.horizon_steps,
 		task=task,
-		agent_path=agent_path
+		agent_path=agent_path,
+		proprio_obs=cfg.use_proprio_obs,
 	)
 	env.seed(cfg.seed+1)
 
@@ -500,7 +501,8 @@ def main(cfg: OmegaConf):
 		action_mode="standard",
 		action_horizon=cfg.horizon_steps,
 		task=task,
-		agent_path=agent_path
+		agent_path=agent_path,
+		proprio_obs=cfg.use_proprio_obs,
 	)
 	eval_env.seed(cfg.seed + num_env + 1) 
 
