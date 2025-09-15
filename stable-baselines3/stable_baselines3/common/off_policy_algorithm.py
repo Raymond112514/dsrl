@@ -196,7 +196,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                 device=self.device,
                 n_envs=self.n_envs,
                 optimize_memory_usage=self.optimize_memory_usage,
-                ensemble_size=self.ensemble_size,
+                #ensemble_size=self.ensemble_size,
                 **replay_buffer_kwargs,
             )
 

@@ -160,7 +160,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		if action_play_horizon is not None:
 			self.policy_ac_chunk = action_play_horizon
 		else:
-			self.policy_ac_chunk = 4
+			self.policy_ac_chunk = 10
 		
 		if action_horizon < 0:
 			self.action_horizon = self.policy_ac_chunk
@@ -218,8 +218,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		save_dict = torch.load(path + '/model.ckpt', map_location=f'cuda:{self.device}')
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
-		# with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
-		with open('/home/ajwagen/research/exploratory_bc/diffusion-policy-libero/data_buffers/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		#with open('/home/ajwagen/research/exploratory_bc/diffusion-policy-libero/data_buffers/libero_commands_bert_embeddings.pkl', 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
 		task = all_embeddings[self.task.language.encode('utf-8')]

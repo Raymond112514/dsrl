@@ -37,7 +37,7 @@ from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
 from wandb.integration.sb3 import WandbCallback
 
 
-MAX_STEPS = 300/4
+MAX_STEPS = 300/10
 
 class CustomWandbCallback(BaseCallback):
 	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=5, verbose=0, max_steps=-1):
@@ -359,7 +359,7 @@ def parse_args():
 	parser.add_argument("--action_magnitude", type=float, default=2, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
 	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/base_policies/object_ac4_actnoisestd0.025_5traj_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90_base_policies/libero90-kitchen1-3_5traj_base_act10_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
 
