@@ -681,7 +681,7 @@ class DiffusionTransformerAgent(BaseAgent):
             **noise_net_kwargs,
         )
         self._ac_dim, self._ac_chunk = ac_dim, ac_chunk
-        print(f"Loading diffusion transformer")
+        print(f"Loading diffusion transformer with action chunk: {self._ac_chunk}")
         assert (
             eval_diffusion_steps <= train_diffusion_steps
         ), "Can't eval with more steps!"
@@ -921,6 +921,7 @@ class DiffusionTransformerAgent(BaseAgent):
         for timestep in self.diffusion_schedule.timesteps:
             # predict noise given timestep
             batched_timestep = timestep.unsqueeze(0).repeat(B).to(device)
+            #print(noise_actions.shape, batched_timestep.shape, enc_cache.shape)
             noise_pred = self.noise_net.forward_dec(noise_actions, batched_timestep, enc_cache)
 
             # take diffusion step

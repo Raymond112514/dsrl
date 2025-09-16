@@ -371,7 +371,7 @@ def main(cfg: OmegaConf):
 	ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
 	env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
-	agent_path = os.path.join(cfg.base_policy_path, os.listdir(cfg.base_policy_path)[0])
+	agent_path = cfg.base_policy_path
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg_env, 
 		num_env=num_env, 
@@ -383,7 +383,8 @@ def main(cfg: OmegaConf):
 		task=task,
 		agent_path=agent_path,
 		proprio_obs=cfg.use_proprio_obs,
-	)
+		action_play_horizon=cfg.horizon_steps
+		)
 	env.seed(cfg.seed+1)
 
 	if cfg.train.activation == 'tanh':
@@ -439,7 +440,7 @@ def main(cfg: OmegaConf):
 			tensorboard_log=cfg.logdir,
 			verbose=1,
 			policy_kwargs=policy_kwargs,
-			init_train_steps=cfg.train.init_train_steps,
+			#init_train_steps=cfg.train.init_train_steps,
 			actor_gradient_steps=cfg.train.actor_gradient_steps,
 			replay_buffer_kwargs=replay_buffer_kwargs,
 			action_norm_regularization=cfg.train.action_norm_regularization,
@@ -503,6 +504,7 @@ def main(cfg: OmegaConf):
 		task=task,
 		agent_path=agent_path,
 		proprio_obs=cfg.use_proprio_obs,
+		action_play_horizon=cfg.horizon_steps
 	)
 	eval_env.seed(cfg.seed + num_env + 1) 
 

@@ -37,7 +37,7 @@ from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
 from wandb.integration.sb3 import WandbCallback
 
 
-MAX_STEPS = 300/10
+MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
 	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=5, verbose=0, max_steps=-1):
@@ -212,7 +212,7 @@ def main(args):
 	obs_modality = cfg.data.obs.modality
 	ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
-	env = make_vec_env(make_env, n_envs=4, vec_env_cls=SubprocVecEnv)
+	env = make_vec_env(make_env, n_envs=1, vec_env_cls=SubprocVecEnv)
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg, 
 		num_env=num_env, 
@@ -221,7 +221,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		# action_play_horizon=args.action_play_horizon,
+		action_play_horizon=args.action_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -290,7 +290,7 @@ def main(args):
 		save_vecnormalize=True,
 	)
 
-	num_env_eval = 4
+	num_env_eval = 1
 	eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, 
 		cfg=cfg, 
@@ -300,7 +300,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		# action_play_horizon=args.action_play_horizon,
+		action_play_horizon=args.action_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -336,7 +336,7 @@ def parse_args():
 	parser.add_argument("--standard_actions", action="store_true", help="If true, just runs normal RL (not RL through the diffusion policy)")
 	parser.add_argument("--noise_state", action="store_true", help="If true, also gives the noise-space policy some random gaussian noise as input, so it can randomize its behavior")
 	parser.add_argument("--task_id", type=int, default=0, help="Libero task index (the results I was showing are on task 67)")
-	parser.add_argument("--num_env", type=int, default=4, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
+	parser.add_argument("--num_env", type=int, default=1, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
 	parser.add_argument("--lr", type=float, default=3e-4)
 	parser.add_argument("--seed", type=int, default=42)
 	parser.add_argument("--batch_size", type=int, default=256)
@@ -358,7 +358,7 @@ def parse_args():
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
 	parser.add_argument("--action_magnitude", type=float, default=2, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
+	parser.add_argument("--action_horizon", type=int, default=10, help="Length of action chunk noise policy controls")
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90_base_policies/libero90-kitchen1-3_5traj_base_act10_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
