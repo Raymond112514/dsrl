@@ -9,14 +9,14 @@ job_id: null
 slurm_job_id: null
 logdir: ./logs/libero/${name}/
 
-base_policy_path: /home/ajwagen/research/exploratory_bc/diffusion-policy-libero/libero_edp/object_ac4_base_5traj_iter50k
+base_policy_path: /global/home/users/r112358/dsrl/libero90_base_policies
 
 critic_type: diffusion_noise # standard (DSRL-SAC), diffusion_noise (DSRL-NA)
 
 seed: 101
 device: cuda:0
 use_wandb: True
-horizon_steps: 4 # action chunk length
+horizon_steps: 10 # action chunk length
 act_steps: ${horizon_steps} 
 act_play: ${horizon_steps}
 deterministic_eval: False
@@ -31,7 +31,7 @@ num_evals: 1
 env:
   n_envs:  1
   n_eval_envs: 1
-  task_id: 0
+  task_id: 9
   max_episode_steps: 300
   libero_suite: libero_object # libero_90, libero_object 
 
