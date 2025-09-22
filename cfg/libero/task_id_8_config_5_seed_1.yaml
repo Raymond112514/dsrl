@@ -1,0 +1,62 @@
+defaults:
+- _self_
+hydra:
+  run:
+    dir: ${logdir}
+name: dsrl
+job_id: null
+slurm_job_id: null
+logdir: /global/scratch/users/r112358/logs/libero/${name}/
+base_policy_path: /global/home/users/r112358/dsrl/libero90_base_policies/libero90-kitchen1-3_25traj_act4_udp_actnoisestd0.1_iter50k/
+critic_type: standard
+seed: 1
+device: cuda:0
+use_wandb: true
+horizon_steps: 4
+act_steps: ${horizon_steps}
+act_play: ${horizon_steps}
+deterministic_eval: false
+total_timesteps: 100000
+use_proprio_obs: true
+save_model_interval: 100
+save_replay_buffer: true
+eval_interval: 1000
+num_evals: 20
+env:
+  n_envs: 1
+  n_eval_envs: 1
+  task_id: 8
+  max_episode_steps: 300
+  libero_suite: libero_90
+wandb:
+  project: libero-dsrl-25traj
+  wandb_group: test_libero
+  wandb_id: null
+train:
+  tau: 0.005
+  actor_lr: 0.0003
+  batch_size: 256
+  train_freq: 1
+  ep_train_freq: false
+  utd: 10
+  activation: tanh
+  use_layer_norm: 1
+  layer_size: 2048
+  num_layers: 3
+  discount: 0.999
+  ent_coef: -1
+  target_ent: 0.0
+  init_rollouts: 20
+  init_train_steps: 0
+  actor_gradient_steps: -1
+  n_critics: 2
+  action_magnitude: 1.5
+  critic_backup_combine_type: min
+  noise_critic_grad_steps: 5
+  standard_gauss_init: false
+  noise_state: false
+  offline_mix_ratio: 0
+  action_norm_regularization: 0
+  critic_target_ema: false
+  critic_distill_policy_noise: false
+  noise_critic_intersperse: false
