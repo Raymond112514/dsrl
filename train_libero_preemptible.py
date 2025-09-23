@@ -59,7 +59,7 @@ class CustomWandbCallback(BaseCallback):
 		name=None, 
 		logging_env=None, 
 		eval_interval=70, 
-		eval_episodes=2, 
+		eval_episodes=20, 
 		verbose=0, 
 		rew_offset=0, 
 		train_env=1,

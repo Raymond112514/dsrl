@@ -358,7 +358,7 @@ def parse_args():
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
 	parser.add_argument("--action_magnitude", type=float, default=2, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=10, help="Length of action chunk noise policy controls")
+	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90_base_policies/libero90-kitchen1-3_5traj_base_act10_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
