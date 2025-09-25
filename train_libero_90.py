@@ -40,7 +40,7 @@ from wandb.integration.sb3 import WandbCallback
 MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
-	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=5, verbose=0, max_steps=-1):
+	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
 		super().__init__(verbose)
 		self.log_freq = log_freq
 		self.episode_rewards = []
@@ -49,11 +49,13 @@ class CustomWandbCallback(BaseCallback):
 		self.use_wandb = use_wandb
 		self.name = name
 		self.logging_env = logging_env
-		self.eval_episodes = eval_episodes
-		self.eval_interval = eval_interval
+		self.eval_episodes = 20 #eval_episodes
+		self.eval_interval = 20000 #eval_interval
 		self.success_rate = 0
 		self.success_count = 0
 		self.max_steps = max_steps
+		self.initial_timesteps = 0
+		self.timesteps = 0
 
 	def _on_step(self):
 		# Accumulate rewards
@@ -65,7 +67,7 @@ class CustomWandbCallback(BaseCallback):
 		self.episode_rewards.append(np.mean(rew))
 		self.success_count += np.sum(self.locals['dones'])
 		self.success_rate += np.logical_and(rew > 0, self.locals['dones']).sum()
-
+		self.timesteps += 4
 		# Log periodically
 		if self.n_calls % self.log_freq == 0:
 			if len(self.episode_rewards) > 0:
@@ -79,15 +81,15 @@ class CustomWandbCallback(BaseCallback):
 						"train/actor_loss": self.locals['self'].logger.name_to_value['train/actor_loss'],
 						"train/critic_loss": self.locals['self'].logger.name_to_value['train/critic_loss'],
 						"train/ent_coef_loss": self.locals['self'].logger.name_to_value['train/ent_coef_loss'],
-					})
+					}, step=self.timesteps)
 				self.episode_rewards = []
 				self.episode_lengths = []
 				self.success_rate = 0
 				self.success_count = 0
 
-		if self.n_calls % self.eval_interval == 0:
+		if self.timesteps % self.eval_interval == 0:
 			self.evaluate(self.locals['self'], deterministic=False)
-			self.evaluate(self.locals['self'], deterministic=True)
+			# self.evaluate(self.locals['self'], deterministic=True)
 			# collect_rollouts(self.locals['self'], self.logging_env, 1)
 		return True
 	
@@ -100,7 +102,11 @@ class CustomWandbCallback(BaseCallback):
 				"pretrain/ent_coef_loss": self.locals['self'].logger.name_to_value['train/ent_coef_loss'],
 			})
 
+	def set_initial_timesteps(self, timesteps):
+		self.timesteps = timesteps
+
 	def evaluate(self, agent, deterministic=False):
+		print('running eval')
 		if self.eval_episodes > 0:
 			with torch.no_grad():
 				success = []
@@ -119,42 +125,49 @@ class CustomWandbCallback(BaseCallback):
 					if deterministic:
 						wandb.log({
 							"eval/success_rate_deterministic": success_rate
-						})
+						}, step=self.timesteps)
 					else:
 						wandb.log({
 							"eval/success_rate": success_rate
-						})
+						}, step=self.timesteps)
 
 
 
-def collect_rollouts(model, env, num_rollouts):
+def collect_rollouts(model, env, num_rollouts, log_data=True):
 	total_success = 0
+	success = []
 	for i in range(num_rollouts):
 		obs = env.reset()
 		done = np.zeros(obs.shape[0], dtype=bool)
 		count = 0
+		success_i = np.zeros(obs.shape[0])
 
-		while not done.any():
+		for _ in range(int(MAX_STEPS)):
 			next_obs, reward, done, info, action_diffusion = env.step_rand()
 			action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
-			action_diffusion = model.policy.scale_action(action_diffusion)
-			model.replay_buffer.add(
-					obs=obs,
-					next_obs=next_obs,
-					action=action_diffusion,
-					reward=reward,
-					done=done,
-					infos=info,
-				)
+			if log_data:
+				action_diffusion = model.policy.scale_action(action_diffusion)
+				model.replay_buffer.add(
+						obs=obs,
+						next_obs=next_obs,
+						action=action_diffusion,
+						reward=reward,
+						done=done,
+						infos=info,
+					)
+			success_i[reward >= 0] = 1
 			obs = next_obs
 			count += 1
-			if reward.max() >= 0:
-				print('success')
-				total_success += 1
+			# if reward.max() >= 0:
+				# print('success')
+				# total_success += 1
+		success.extend(success_i)
 		print(count)
-	print('success rate', total_success / num_rollouts)
-	model.replay_buffer.final_offline_step()
-	
+	success_rate = np.mean(success)
+	print('success rate', success_rate)
+	if log_data:
+		model.replay_buffer.final_offline_step()
+	return success_rate
 
 
 def main(args):
@@ -166,10 +179,10 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_90_sweep",
+			project="postbc_libero-final",
 			name=args.name,
 			monitor_gym=True,
-			group="libero-fixed",
+			group="task13",
 			save_code=True,
 			config=vars(args)
 		)
@@ -183,7 +196,7 @@ def main(args):
 	cfg.only_train_history = False
 	cfg.device = 'cuda:0'
 	benchmark = get_benchmark('libero_90')(cfg.data.task_order_index)
-	#benchmark = get_benchmark('libero_object')(cfg.data.task_order_index)
+	# benchmark = get_benchmark('libero_object')(cfg.data.task_order_index)
 	obs_modality=cfg.data.obs.modality
 	ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 	task = benchmark.get_task(args.task_id)
@@ -212,7 +225,7 @@ def main(args):
 	obs_modality = cfg.data.obs.modality
 	ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
-	env = make_vec_env(make_env, n_envs=1, vec_env_cls=SubprocVecEnv)
+	env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg, 
 		num_env=num_env, 
@@ -221,7 +234,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		action_play_horizon=args.action_horizon,
+		# action_play_horizon=args.action_play_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -290,7 +303,7 @@ def main(args):
 		save_vecnormalize=True,
 	)
 
-	num_env_eval = 1
+	num_env_eval = 5
 	eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, 
 		cfg=cfg, 
@@ -300,7 +313,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		action_play_horizon=args.action_horizon,
+		# action_play_horizon=args.action_play_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -308,10 +321,16 @@ def main(args):
 
 	logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, max_steps=max_steps)
 
-	# logging_callback.evaluate(model)
+	logging_callback.evaluate(model)
 
 	if args.init_rollouts > 0:
 		collect_rollouts(model, env, args.init_rollouts)	
+		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
+
+	base_success_rate = collect_rollouts(model, eval_env, 20, log_data=False)
+	wandb.log({
+		"eval/base_success_rate": base_success_rate
+	}, step=0)
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
@@ -356,13 +375,18 @@ def parse_args():
 	parser.add_argument("--offline_mix_ratio", type=float, default=-1, help="If > 0, this ratio of each batch will be sampled from the initial rollout data")
 	parser.add_argument("--n_critics", type=int, default=2, help="Number of critic Q networks")
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
-	parser.add_argument("--action_magnitude", type=float, default=2, help="Maximum action magnitude in noise action space")
+	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90_base_policies/libero90-kitchen1-3_5traj_base_act10_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
+	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/base_policies/object_ac4_actnoisestd0.025_5traj_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
 
 if __name__ == "__main__":
 	args = parse_args()
 	main(args)
+
+
+'''
+python train_libero.py --use_wandb --task_id 13 --use_layer_norm 1 --init_rollout 20 --action_horizon 4 --seed 100 --agent_path 
+'''

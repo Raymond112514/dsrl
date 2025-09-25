@@ -160,7 +160,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		if action_play_horizon is not None:
 			self.policy_ac_chunk = action_play_horizon
 		else:
-			self.policy_ac_chunk = 10
+			self.policy_ac_chunk = 4
 		
 		if action_horizon < 0:
 			self.action_horizon = self.policy_ac_chunk
