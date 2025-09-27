@@ -11,7 +11,7 @@ import torch as th
 from gymnasium import spaces
 
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer
+from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer, ReplayBufferWithImage
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.noise import ActionNoise, VectorizedActionNoise
 from stable_baselines3.common.policies import BasePolicy
@@ -106,7 +106,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         use_sde_at_warmup: bool = False,
         sde_support: bool = True,
         supported_action_spaces: Optional[tuple[type[spaces.Space], ...]] = None,
-        init_train_steps: int = 0,
+        label_buffer = None,
+        reward_type=None
     ):
         super().__init__(
             policy=policy,
@@ -136,8 +137,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.replay_buffer_class = replay_buffer_class
         self.replay_buffer_kwargs = replay_buffer_kwargs or {}
         self._episode_storage = None
-        self.init_train_steps = init_train_steps
-        self.ensemble_size = 1
+        self.label_buffer = label_buffer
+        self.trajectory_cache = [[] for _ in range(env.num_envs)]
+        self.is_success = np.zeros(env.num_envs, dtype=bool)
+        self.reward_type = reward_type
 
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
@@ -196,7 +199,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                 device=self.device,
                 n_envs=self.n_envs,
                 optimize_memory_usage=self.optimize_memory_usage,
-                #ensemble_size=self.ensemble_size,
                 **replay_buffer_kwargs,
             )
 
@@ -328,12 +330,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         assert self.env is not None, "You must set the environment before calling learn()"
         assert isinstance(self.train_freq, TrainFreq)  # check done in _setup_learn()
 
-        if self.init_train_steps > 0:
-            for _ in range(int(self.init_train_steps)):
-                self.train(batch_size=self.batch_size, gradient_steps=self.gradient_steps)
-                callback.update_locals(locals())
-                callback.on_init_train_step()
-
         while self.num_timesteps < total_timesteps:
             rollout = self.collect_rollouts(
                 self.env,
@@ -436,7 +432,11 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self.logger.record("train/std", (self.actor.get_std()).mean().item())
 
         if len(self.ep_success_buffer) > 0:
-            self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            try:
+                self.logger.record("rollout/success_rate", safe_mean(self.ep_success_buffer))
+            except:
+                ep_success_buffer = [v for d in self.ep_success_buffer for v in d.values()]
+                self.logger.record("rollout/success_rate", safe_mean(ep_success_buffer))
         # Pass the number of timesteps for tensorboard
         self.logger.dump(step=self.num_timesteps)
 
@@ -542,6 +542,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         :param log_interval: Log data every ``log_interval`` episodes
         :return:
         """
+        
+        def print_red(text):
+            print(f"\033[91m{text}\033[0m")
+        
         # Switch to eval mode (this affects batch norm / dropout)
         self.policy.set_training_mode(False)
 
@@ -568,6 +572,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
+            
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
 
@@ -579,7 +584,11 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Retrieve reward and episode length if using Monitor wrapper
             self._update_info_buffer(infos, dones)
-
+ 
+            for i in range(env.num_envs):
+                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions[i].copy(), reward=rewards[i]))
+                self.is_success = self.is_success | (rewards == 0)
+            
             # Store data in replay buffer (normalized action and unnormalized observation)
             self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
 
@@ -592,7 +601,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._on_step()
 
             for idx, done in enumerate(dones):
-                if done:
+                if done or self.is_success[idx]:
                     # Update stats
                     num_collected_episodes += 1
                     self._episode_num += 1
@@ -604,6 +613,20 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                     # Log training infos
                     if log_interval is not None and self._episode_num % log_interval == 0:
                         self.dump_logs()
+                    
+                    if self.label_buffer is not None:
+                        if self.reward_type == "classifier":
+                            label = 1 if self.is_success[idx] else 0
+                            for data in self.trajectory_cache[idx]:
+                                obs = data['obs']
+                                action = data['action'].reshape(-1)
+                                self.label_buffer.add(obs, action, label)
+                        elif self.reward_type == "q_reward":
+                            self.label_buffer.add(self.trajectory_cache[idx])
+
+                        #print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")
+                    self.trajectory_cache = [[] for _ in range(env.num_envs)]
+                    self.is_success = np.zeros(env.num_envs, dtype=bool)
         callback.on_rollout_end()
 
         return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training)

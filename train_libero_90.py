@@ -13,6 +13,10 @@ import pickle
 import gym
 import gymnasium
 import numpy as np
+
+import sys
+sys.path.append('/home/raymond112514/dsrl/stable-baselines3')
+
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -89,8 +93,6 @@ class CustomWandbCallback(BaseCallback):
 
 		if self.timesteps % self.eval_interval == 0:
 			self.evaluate(self.locals['self'], deterministic=False)
-			# self.evaluate(self.locals['self'], deterministic=True)
-			# collect_rollouts(self.locals['self'], self.logging_env, 1)
 		return True
 	
 	def _on_init_train_step(self):
@@ -131,44 +133,52 @@ class CustomWandbCallback(BaseCallback):
 							"eval/success_rate": success_rate
 						}, step=self.timesteps)
 
-
-
-def collect_rollouts(model, env, num_rollouts, log_data=True):
-	total_success = 0
-	success = []
-	for i in range(num_rollouts):
-		obs = env.reset()
-		done = np.zeros(obs.shape[0], dtype=bool)
-		count = 0
-		success_i = np.zeros(obs.shape[0])
-
-		for _ in range(int(MAX_STEPS)):
-			next_obs, reward, done, info, action_diffusion = env.step_rand()
-			action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
-			if log_data:
-				action_diffusion = model.policy.scale_action(action_diffusion)
-				model.replay_buffer.add(
-						obs=obs,
-						next_obs=next_obs,
-						action=action_diffusion,
-						reward=reward,
-						done=done,
-						infos=info,
-					)
-			success_i[reward >= 0] = 1
-			obs = next_obs
-			count += 1
-			# if reward.max() >= 0:
-				# print('success')
-				# total_success += 1
-		success.extend(success_i)
-		print(count)
-	success_rate = np.mean(success)
-	print('success rate', success_rate)
-	if log_data:
-		model.replay_buffer.final_offline_step()
-	return success_rate
-
+def collect_rollouts(model, env, num_rollouts, max_steps, log_data=False):
+    success = []
+    success_transitions = []
+    failed_transitions = []
+    for i in range(num_rollouts):
+        print(f"Rollout {i}")
+        obs = env.reset()
+        done = np.zeros(obs.shape[0], dtype=bool)
+        trajectory = [[] for _ in range(env.num_envs)]  
+        reward_total = None
+        is_success = np.zeros(env.num_envs, dtype=bool)
+        for _ in range(max_steps):
+            next_obs, reward, done, info, action_diffusion = env.step_rand()
+            action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
+            action_diffusion = model.policy.scale_action(action_diffusion)
+            if log_data:
+                model.replay_buffer.add(
+                    obs=obs,
+                    next_obs=next_obs,
+                    action=action_diffusion,
+                    reward=reward,
+                    done=done,
+                    infos=info,
+                )
+            for k in range(env.num_envs):
+                if not is_success[k]:
+                    transition = dict(obs=obs[k], action=action_diffusion[k], reward=reward[k], next_obs=next_obs[k], done=done[k])
+                    trajectory[k].append(transition)
+            is_success = is_success | (reward == 0)
+            obs = next_obs
+            if reward_total is None:
+                reward_total = reward
+            else:
+                reward_total += reward
+            if all(is_success):
+                break
+        success_flag = reward_total > -max_steps
+        for k in range(env.num_envs):
+            if success_flag[k]:
+                success_transitions.extend(trajectory[k])
+            else:
+                failed_transitions.extend(trajectory[k])
+        success.append(np.mean(success_flag))
+    if log_data:
+        model.replay_buffer.final_offline_step()
+    return np.mean(success), success_transitions, failed_transitions
 
 def main(args):
 
@@ -213,9 +223,6 @@ def main(args):
 			)
 	init_states = torch.load(init_states_path)
 	init_states = None
-	# if args.action_horizon > 0:
-		# max_steps = int(MAX_STEPS / args.action_play_horizon)
-	# else:
 	max_steps = int(MAX_STEPS)
 	def make_env():
 		env = OffScreenRenderEnv(**env_arg)
@@ -234,7 +241,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		# action_play_horizon=args.action_play_horizon,
+		action_play_horizon=args.action_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -290,7 +297,6 @@ def main(args):
 		tensorboard_log=f"./logs/sac_libero/",
 		verbose=1,
 		policy_kwargs=policy_kwargs,
-		#init_train_steps=args.init_train_steps,
 		actor_gradient_steps=args.actor_gradient_steps,
 		replay_buffer_kwargs=replay_buffer_kwargs,
 	)
@@ -313,7 +319,7 @@ def main(args):
 		action_mag=args.action_magnitude,
 		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		# action_play_horizon=args.action_play_horizon,
+		action_play_horizon=args.action_horizon,
 		task=task,
 		agent_path=args.agent_path
 	)
@@ -321,16 +327,16 @@ def main(args):
 
 	logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, max_steps=max_steps)
 
-	logging_callback.evaluate(model)
+	# logging_callback.evaluate(model)
 
-	if args.init_rollouts > 0:
-		collect_rollouts(model, env, args.init_rollouts)	
-		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
+	# if args.init_rollouts > 0:
+	# 	collect_rollouts(model, env, args.init_rollouts, max_steps)	
+	# 	logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
 
-	base_success_rate = collect_rollouts(model, eval_env, 20, log_data=False)
-	wandb.log({
-		"eval/base_success_rate": base_success_rate
-	}, step=0)
+	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
+	# wandb.log({
+	# 	"eval/base_success_rate": base_success_rate
+	# }, step=0)
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
@@ -378,7 +384,7 @@ def parse_args():
 	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
 	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/base_policies/object_ac4_actnoisestd0.025_5traj_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--agent_path", type=str, default="/home/raymond112514/dsrl/checkpoints/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
 
