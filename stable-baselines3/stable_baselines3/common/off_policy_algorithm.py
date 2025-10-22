@@ -586,7 +586,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._update_info_buffer(infos, dones)
  
             for i in range(env.num_envs):
-                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions[i].copy(), reward=rewards[i]))
+                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions[i].copy(), reward=rewards[i], next_obs=new_obs[i].copy(), done=dones[i]))
                 self.is_success = self.is_success | (rewards == 0)
             
             # Store data in replay buffer (normalized action and unnormalized observation)
@@ -622,6 +622,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                                 action = data['action'].reshape(-1)
                                 self.label_buffer.add(obs, action, label)
                         elif self.reward_type == "q_reward":
+                            self.label_buffer.add(self.trajectory_cache[idx])
+                        else:
                             self.label_buffer.add(self.trajectory_cache[idx])
 
                         #print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")

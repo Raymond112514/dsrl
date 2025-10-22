@@ -124,7 +124,9 @@ class SAC(OffPolicyAlgorithm):
         label_buffer=None, 
         offset=0,
         reward_type=None,
-        train_policy_only=False
+        train_policy_only=False,
+        update_classifier=True,
+        scale=0.01
     ):
         super().__init__(
             policy,
@@ -168,7 +170,8 @@ class SAC(OffPolicyAlgorithm):
         self.classifier = classifier
         self.offset = offset
         self.train_policy_only = train_policy_only
-
+        self.scale = scale
+        self.update_classifier=update_classifier
         if _init_setup_model:
             self._setup_model()
 
@@ -336,7 +339,7 @@ class SAC(OffPolicyAlgorithm):
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
         
             # Update classifier
-            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+            if self.classifier is not None and self.update_classifier and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
                 classifier_loss = self.update_classifier()
                 classifier_losses.append(classifier_loss)
         self._n_updates += gradient_steps
@@ -375,7 +378,7 @@ class SAC(OffPolicyAlgorithm):
             obs = replay_data.observations
             actions = replay_data.actions
             rewards = self.classifier.rewards(obs, actions).unsqueeze(1)
-            shaped_rewards = 0.05 * rewards + replay_data.rewards
+            shaped_rewards = self.scale * rewards + replay_data.rewards
             return shaped_rewards
 
     def _excluded_save_params(self) -> list[str]:
@@ -391,12 +394,22 @@ class SAC(OffPolicyAlgorithm):
         return state_dicts, saved_pytorch_variables
     
     def update_classifier(self, batch_size: int = 256):
-        obs, action, label = self.label_buffer.sample(batch_size)
-        obs = th.from_numpy(obs).to(self.device).float()
-        action = th.from_numpy(action).to(self.device).float()
-        label = th.from_numpy(label).to(self.device).float()
-        loss = self.classifier.update(obs, action, label)
-        return loss
+        if self.reward_type == "classifier":
+            obs, action, label = self.label_buffer.sample(batch_size)
+            obs = th.from_numpy(obs).to(self.device).float()
+            action = th.from_numpy(action).to(self.device).float()
+            label = th.from_numpy(label).to(self.device).float()
+            loss = self.classifier.update(obs, action, label)
+            return loss
+        else:
+            obs, action, reward, next_obs, done = self.label_buffer.sample(batch_size)
+            obs = th.tensor(obs).to(self.device).float()
+            action = th.tensor(action).to(self.device).float()
+            reward = th.tensor(reward).to(self.device).float()
+            next_obs = th.tensor(next_obs).to(self.device).float()
+            done = th.tensor(done).to(self.device).float()
+            loss = self.classifier.update(obs, action, reward, next_obs, done)
+            return loss['q_loss']
 
     def update_critic(self, obs, actions, returns, update_target=False) -> tuple[float]:
         self.critic.set_training_mode(True)

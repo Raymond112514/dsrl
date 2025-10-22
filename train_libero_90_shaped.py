@@ -15,8 +15,8 @@ import gymnasium
 import numpy as np
 
 import sys
-sys.path.append('/home/raymond112514/dsrl/stable-baselines3')
-sys.path.append('/home/raymond112514/dsrl/classifier')
+sys.path.append('/global/home/users/r112358/dsrl/stable-baselines3')
+sys.path.append('/global/home/users/r112358/dsrl/classifier')
 
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import CheckpointCallback
@@ -193,7 +193,7 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="postbc_libero-final",
+			project="libero-classifier",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
@@ -308,7 +308,8 @@ def main(args):
 		replay_buffer_kwargs=replay_buffer_kwargs,
 		classifier=classifier,
 		label_buffer=label_buffer,
-		reward_type="classifier",
+		reward_type="classifier", 
+		scale=args.reward_scale
 	)
 
 	# Set up checkpoint callback to save models periodically
@@ -360,7 +361,6 @@ def main(args):
 			obs = torch.from_numpy(obs).to(cfg.device).float()
 			action = torch.from_numpy(action).to(cfg.device).float()
 			label = torch.from_numpy(label).to(cfg.device).float()
-			print((label == 0).sum().item())
 			loss = classifier.update(obs, action, label)
 
 	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
@@ -413,8 +413,9 @@ def parse_args():
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
 	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=-1, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/home/raymond112514/dsrl/checkpoints/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
+	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--reward_scale", type=float, default=0.01)
 	args = parser.parse_args()
 	return args
 
