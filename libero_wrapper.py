@@ -140,9 +140,9 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			  task=-1
 	):
 		super().__init__(env)
-		self.agent_path = '/global/home/users/r112358/dsrl/checkpoints/FINAL_bc_ac10_resnet18_onlyimcond_iter150k_seed20346'
-		self.policy_ac_chunk = 10
-		
+		self.agent_path = "/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k"
+		self.policy_ac_chunk = 4
+		self.num_env = num_env
 		self.action_mode = action_mode
 		if self.action_mode == 'standard':
 			if action_horizon < 0:
@@ -210,7 +210,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.guidance_weight = 0.0
 
 	def load_diffusion_policy(self):
-		path = self.agent_path + "/" + os.listdir(self.agent_path)[0]
+		path = self.agent_path
 		with open(path + "/agent_config.yaml", "r") as f:
 			config_yaml = f.read()
 			agent_config = yaml.safe_load(config_yaml)
@@ -227,11 +227,14 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		save_dict = torch.load(path + '/model.ckpt', map_location=f'cuda:{self.device}')
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
-		task_embed = torch.zeros(100)
-		task_embed[self.task] = 1
-		self.task_embed = task_to_scene_task(task_embed).to(device=self.device)
+		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+			import pickle
+			all_embeddings = pickle.load(f)
+		task = all_embeddings[self.task.language.encode('utf-8')]
+		self.task_embed = torch.tensor(task).to(dtype=torch.float32, device=self.device)
 		self.task_embed = self.task_embed[None]
-  
+		self.task_embed = self.task_embed.repeat(self.num_env, 1)
+
 	def add_diffusion_guidance(self, q_guidance, w):
 		self.q_guidance = q_guidance
 		self.guidance_weight = w

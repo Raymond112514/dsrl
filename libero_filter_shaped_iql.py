@@ -160,12 +160,12 @@ def main(args):
         action_mag=args.action_magnitude,
         action_mode=args.action_mode,
         action_horizon=args.action_horizon,
-        task=args.task_id,
+        task=task,
     )
     env.seed(args.seed + 1)
     print_green("loaded env")
     
-    MAX_STEPS = 30
+    MAX_STEPS = int(300 / args.action_horizon)
     num_initial_rollouts = 3
     num_eval_rollouts = 10
 
@@ -178,7 +178,7 @@ def main(args):
         wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
 
     state_dim = args.state_dim
-    action_dim = args.action_dim
+    action_dim = args.action_horizon * 7
     buffer_size = args.buffer_size
     discount = args.discount
     tau = args.tau
@@ -189,7 +189,6 @@ def main(args):
     qf_lr = args.qf_lr
     batch_size = args.batch_size
     eval_period = args.eval_period
-    classifier_timesteps = args.classifier_timesteps
 
     replay_buffer = ReplayBuffer(state_dim=state_dim, action_dim=action_dim, buffer_size=buffer_size, device=cfg.device)
     replay_buffer.load(transitions)
@@ -210,7 +209,7 @@ def main(args):
         "iql_tau": iql_tau,
     }
     trainer = ImplicitQLearning(**kwargs)
-    
+
     classifier = Classifier(state_dim, action_dim).to(cfg.device)
     label_buffer = LabelBuffer()
 
@@ -225,23 +224,55 @@ def main(args):
         action = data['action']
         action = action.reshape(-1)
         label_buffer.add(obs, action, 0)
-    
-    for step in range(classifier_timesteps):
-        obs, action, label = label_buffer.sample(batch_size)
-        obs = torch.from_numpy(obs).to(cfg.device).float()
-        action = torch.from_numpy(action).to(cfg.device).float()
-        label = torch.from_numpy(label).to(cfg.device).float()
-        loss = classifier.update(obs, action, label)
+
+    success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 3, MAX_STEPS, q_func=None)
+    for data in success_transitions:
+        obs = data['obs']
+        action = data['action']
+        action = action.reshape(-1)
+        label_buffer.add_val(obs, action, 1)
+
+    for data in failed_transitions:
+        obs = data['obs']
+        action = data['action']
+        action = action.reshape(-1)
+        label_buffer.add_val(obs, action, 0)
+
+    for step in range(args.classifier_timesteps):
+        epoch_loss = 0
+        for i in range(0, label_buffer.size, batch_size):
+            end_idx = min(i+batch_size, label_buffer.size)
+            obs, action, label = label_buffer.obs[i:end_idx], label_buffer.action[i:end_idx], label_buffer.label[i:end_idx]
+            obs = torch.from_numpy(obs).to(cfg.device).float()
+            action = torch.from_numpy(action).to(cfg.device).float()
+            label = torch.from_numpy(label).to(cfg.device).float()
+            epoch_loss += classifier.update(obs, action, label)
+        if args.use_wandb:
+            wandb.log({"classifier/train": epoch_loss / (label_buffer.size / batch_size)}, step=step)
+
+        if step % 5 == 0:
+            val_epoch_loss = 0
+            for i in range(0, label_buffer.val_size, batch_size):
+                end_idx = min(i+batch_size, label_buffer.val_size)
+                obs, action, label = label_buffer.val_obs[i:end_idx], label_buffer.val_action[i:end_idx], label_buffer.val_label[i:end_idx]
+                obs = torch.from_numpy(obs).to(cfg.device).float()
+                action = torch.from_numpy(action).to(cfg.device).float()
+                label = torch.from_numpy(label).to(cfg.device).float()
+                val_epoch_loss += classifier.loss(obs, action, label)
+            if args.use_wandb:
+                wandb.log({"classifier/val": val_epoch_loss / (label_buffer.val_size / batch_size)}, step=step)
+
 
     for step in range(max_timesteps):
+        
         if step % eval_period == 0:
             success_rate, _, _, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=q_network)
             if args.use_wandb:
-                wandb.log({"eval/success_rate": success_rate}, step=step)
+                wandb.log({"eval/success_rate": success_rate})
 
         batch = replay_buffer.sample(batch_size)
         batch = [b.to(cfg.device) for b in batch]
-        log_dict = trainer.train(batch, classifier=classifier)
+        log_dict = trainer.train(batch, classifier=classifier, reward_scale=args.reward_scale)
         print_green(log_dict)
         if args.use_wandb:
             wandb.log(log_dict, step=trainer.total_it)
@@ -254,31 +285,33 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Libero Guidance Evaluation")
     parser.add_argument("--name", type=str, default="libero_guidance")
     parser.add_argument("--use_wandb", action="store_true")
-    parser.add_argument("--wandb_project", type=str, default="libero-iql")
+    parser.add_argument("--wandb_project", type=str, default="libero_cond_classifier_filtering")
     parser.add_argument("--wandb_group", type=str, default="guidance-eval")
 
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--task_id", type=int, default=67)
+    parser.add_argument("--task_id", type=int, default=8)
 
     parser.add_argument("--noise_state", action="store_true")
     parser.add_argument("--standard_actions", action="store_true")
     parser.add_argument("--action_magnitude", type=int, default=2)
     parser.add_argument("--action_mode", type=str, default="standard")
-    parser.add_argument("--action_horizon", type=int, default=-1)
-    
+    parser.add_argument("--action_horizon", type=int, default=4)
+
+    parser.add_argument("--classifier_timesteps", type=int, default=30)    
     parser.add_argument("--state_dim", type=int, default=1024)
-    parser.add_argument("--action_dim", type=int, default=70)
-    parser.add_argument("--buffer_size", type=int, default=100000)
+    parser.add_argument("--action_dim", type=int, default=7*10)
+    parser.add_argument("--buffer_size", type=int, default=1000000)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument("--tau", type=float, default=0.005)
     parser.add_argument("--beta", type=float, default=3.0)
-    parser.add_argument("--iql_tau", type=float, default=0.7)
-    parser.add_argument("--max_timesteps", type=int, default=10000)
+    parser.add_argument("--iql_tau", type=float, default=0.9)
+    parser.add_argument("--max_timesteps", type=int, default=200005)
     parser.add_argument("--vf_lr", type=float, default=3e-4)
     parser.add_argument("--qf_lr", type=float, default=3e-4)
     parser.add_argument("--batch_size", type=int, default=256)
-    parser.add_argument("--eval_period", type=int, default=100)
-    parser.add_argument("--classifier_timesteps", type=int, default=500)
+    parser.add_argument("--eval_period", type=int, default=10000)
+    parser.add_argument("--agent_path", type=str, default="")
+    parser.add_argument("--reward_scale", type=float, default=0.05)
     return parser.parse_args()
 
 if __name__ == "__main__":

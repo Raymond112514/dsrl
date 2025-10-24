@@ -1,12 +1,16 @@
 import numpy as np
 
 class LabelBuffer:
-    def __init__(self, max_size=100000):
+    def __init__(self, action_dim=28, max_size=10000000):
         self.max_size = max_size
         self.obs = np.zeros((max_size, 1024))
-        self.action = np.zeros((max_size, 70))
+        self.action = np.zeros((max_size, action_dim))
         self.label = np.zeros((max_size))
+        self.val_obs = np.zeros((max_size, 1024))
+        self.val_action = np.zeros((max_size, action_dim))
+        self.val_label = np.zeros((max_size))
         self.size = 0
+        self.val_size = 0
         
     def add(self, obs, action, result):
         self.obs[self.size] = obs
@@ -15,6 +19,14 @@ class LabelBuffer:
         self.size += 1
         if self.size >= self.max_size:
             self.size = 0
+
+    def add_val(self, obs, action, result):
+        self.val_obs[self.val_size] = obs
+        self.val_action[self.val_size] = action
+        self.val_label[self.val_size] = result
+        self.val_size += 1
+        if self.val_size >= self.max_size:
+            self.val_size = 0
                 
     def __len__(self):
         return self.size

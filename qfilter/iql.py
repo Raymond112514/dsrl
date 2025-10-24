@@ -244,7 +244,7 @@ class ImplicitQLearning:
         # Update target Q network
         soft_update(self.q_target, self.qf, self.tau)
 
-    def train(self, batch: TensorBatch, classifier=None) -> Dict[str, float]:
+    def train(self, batch: TensorBatch, classifier=None, reward_scale=0.05) -> Dict[str, float]:
         self.total_it += 1
         (
             observations,
@@ -264,8 +264,7 @@ class ImplicitQLearning:
         # Calculate shaped reward if needed
         if classifier is not None:
             shaped_rewards = classifier.rewards(observations, actions)
-            rewards += 0.05 * shaped_rewards
-            print(rewards)
+            rewards += reward_scale * shaped_rewards
 
         dones = dones.squeeze(dim=-1)
         # Update Q function

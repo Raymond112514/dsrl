@@ -629,6 +629,7 @@ class DiffusionTransformerAgent(BaseAgent):
         task_text_dim=0,
         history_data_type=None,
         split_obs_tokens=False,
+        hist_data_type=None
     ):
         if imfeat:
             if imfeat_dim > 0:

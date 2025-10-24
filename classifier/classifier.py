@@ -39,6 +39,14 @@ class Classifier(nn.Module):
         self.optimizer.step()
         return loss.item()
 
+    def loss(self, obs, action, label):
+        self.eval()
+        logits = self.forward(obs, action).squeeze(-1)
+        labels = label.float()
+        loss = F.binary_cross_entropy_with_logits(logits, labels)
+        self.train()
+        return loss.item()
+
     def rewards(self, obs, action):
         logits = self.forward(obs, action).squeeze(-1)
         logits = torch.clamp(logits, -20, 20)

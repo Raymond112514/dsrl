@@ -51,6 +51,7 @@ def collect_rollouts(env, num_rollouts, max_steps, q_func, log_data=False):
     success = []
     transitions = []
     for i in range(num_rollouts):
+        print(i)
         obs, info = env.reset()
         count = 0
         reward_total = None
@@ -136,12 +137,12 @@ def main(args):
         action_mag=args.action_magnitude,
         action_mode=args.action_mode,
         action_horizon=args.action_horizon,
-        task=args.task_id,
+        task=task,
     )
     env.seed(args.seed + 1)
     print_green("loaded env")
     
-    MAX_STEPS = 30
+    MAX_STEPS = int(300 / args.action_horizon)
     num_initial_rollouts = 3
     num_eval_rollouts = 10
 
@@ -154,7 +155,7 @@ def main(args):
         wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
 
     state_dim = args.state_dim
-    action_dim = args.action_dim
+    action_dim = args.action_horizon * 7
     buffer_size = args.buffer_size
     discount = args.discount
     tau = args.tau
@@ -190,9 +191,8 @@ def main(args):
         
         if step % eval_period == 0:
             success_rate, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=q_network)
-            print(success_rate)
             if args.use_wandb:
-                wandb.log({"eval/success_rate": success_rate}, step=step)
+                wandb.log({"eval/success_rate": success_rate})
 
         batch = replay_buffer.sample(batch_size)
         batch = [b.to(cfg.device) for b in batch]
@@ -209,30 +209,31 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Libero Guidance Evaluation")
     parser.add_argument("--name", type=str, default="libero_guidance")
     parser.add_argument("--use_wandb", action="store_true")
-    parser.add_argument("--wandb_project", type=str, default="libero-iql-van")
+    parser.add_argument("--wandb_project", type=str, default="libero_cond_classifier_filtering")
     parser.add_argument("--wandb_group", type=str, default="guidance-eval")
 
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--task_id", type=int, default=67)
+    parser.add_argument("--task_id", type=int, default=8)
 
     parser.add_argument("--noise_state", action="store_true")
     parser.add_argument("--standard_actions", action="store_true")
     parser.add_argument("--action_magnitude", type=int, default=2)
     parser.add_argument("--action_mode", type=str, default="standard")
-    parser.add_argument("--action_horizon", type=int, default=-1)
+    parser.add_argument("--action_horizon", type=int, default=4)
     
     parser.add_argument("--state_dim", type=int, default=1024)
-    parser.add_argument("--action_dim", type=int, default=70)
-    parser.add_argument("--buffer_size", type=int, default=100000)
+    parser.add_argument("--action_dim", type=int, default=7*4)
+    parser.add_argument("--buffer_size", type=int, default=1000000)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument("--tau", type=float, default=0.005)
     parser.add_argument("--beta", type=float, default=3.0)
-    parser.add_argument("--iql_tau", type=float, default=0.7)
-    parser.add_argument("--max_timesteps", type=int, default=10000)
+    parser.add_argument("--iql_tau", type=float, default=0.9)
+    parser.add_argument("--max_timesteps", type=int, default=200005)
     parser.add_argument("--vf_lr", type=float, default=3e-4)
     parser.add_argument("--qf_lr", type=float, default=3e-4)
     parser.add_argument("--batch_size", type=int, default=256)
-    parser.add_argument("--eval_period", type=int, default=100)
+    parser.add_argument("--eval_period", type=int, default=10000)
+    parser.add_argument("--agent_path", type=str, default="")
     return parser.parse_args()
 
 if __name__ == "__main__":
