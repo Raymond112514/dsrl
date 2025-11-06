@@ -141,7 +141,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.trajectory_cache = [[] for _ in range(env.num_envs)]
         self.is_success = np.zeros(env.num_envs, dtype=bool)
         self.reward_type = reward_type
-
+        self.visited = np.empty((10000000, 2)) 
+        self.visited_size = 0
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
 
@@ -572,7 +573,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
-            
+            visited = env.get_gripper_pos()
+            self.visited[self.visited_size: self.visited_size+visited.shape[0]] = visited
+            self.visited_size += visited.shape[0]
+
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
 

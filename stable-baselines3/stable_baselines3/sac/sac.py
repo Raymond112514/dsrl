@@ -298,7 +298,6 @@ class SAC(OffPolicyAlgorithm):
                 next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
                 # td error + entropy term
                 shaped_rewards = self.label_rewards(replay_data)
-                #print(shaped_rewards)
                 target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
             # Get current Q-values estimates for each critic network
@@ -340,7 +339,7 @@ class SAC(OffPolicyAlgorithm):
         
             # Update classifier
             if self.classifier is not None and self.update_classifier and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
-                classifier_loss = self.update_classifier()
+                classifier_loss = self.train_classifier()
                 classifier_losses.append(classifier_loss)
         self._n_updates += gradient_steps
 
@@ -393,7 +392,7 @@ class SAC(OffPolicyAlgorithm):
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
     
-    def update_classifier(self, batch_size: int = 256):
+    def train_classifier(self, batch_size: int = 256):
         if self.reward_type == "classifier":
             obs, action, label = self.label_buffer.sample(batch_size)
             obs = th.from_numpy(obs).to(self.device).float()

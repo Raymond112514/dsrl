@@ -39,12 +39,13 @@ from libero.lifelong.utils import *
 import cv2
 from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
 from wandb.integration.sb3 import WandbCallback
-
+from utils import plot_frame_with_ee_pose, plot_heatmap_helper
+from PIL import Image
 
 MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
-	def __init__(self, log_freq=1000, use_wandb=True, name=None, logging_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
+	def __init__(self, log_freq=1000, save_traj=False, use_wandb=True, classifier=None, name=None, logging_env=None, plot_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
 		super().__init__(verbose)
 		self.log_freq = log_freq
 		self.episode_rewards = []
@@ -60,6 +61,9 @@ class CustomWandbCallback(BaseCallback):
 		self.max_steps = max_steps
 		self.initial_timesteps = 0
 		self.timesteps = 0
+		self.save_traj=save_traj
+		self.plot_env = plot_env
+		self.classifier = classifier
 
 	def _on_step(self):
 		# Accumulate rewards
@@ -108,7 +112,7 @@ class CustomWandbCallback(BaseCallback):
 		self.timesteps = timesteps
 
 	def evaluate(self, agent, deterministic=False):
-		print('running eval')
+		#self.plot_heatmap(agent)
 		if self.eval_episodes > 0:
 			with torch.no_grad():
 				success = []
@@ -132,6 +136,49 @@ class CustomWandbCallback(BaseCallback):
 						wandb.log({
 							"eval/success_rate": success_rate
 						}, step=self.timesteps)
+
+	def plot_heatmap(self, agent):
+		if agent.visited_size < 100:
+			print(f"Returning size: {agent.visited_size}")
+			return
+		visited = agent.visited[:agent.visited_size]
+		obs = self.plot_env.reset()
+		init_frame = self.plot_env.get_attr('reset_frame', indices=0)[0]
+		heatmap = plot_heatmap_helper(init_frame, visited)
+		heatmap = Image.fromarray(heatmap)
+		wandb.log({"eval/visited": wandb.Image(heatmap)}, step=self.timesteps)
+
+	def plot(self, agent):
+		obs = self.plot_env.reset()
+		init_frame = self.plot_env.get_attr('reset_frame', indices=0)[0]
+		with torch.no_grad():
+			all_pixel_coords = []
+			all_states = []
+			all_actions = []
+			for i in range(5):
+				obs = self.plot_env.reset()
+				success = False
+				ee_pose = self.plot_env.get_attr('ee_pose', indices=0)[0]
+				ep_ee_pose = [ee_pose]
+
+				for t in range(self.max_steps):
+					action, _ = agent.predict(obs, deterministic=False)
+					all_states.append(obs)
+					all_actions.append(action)
+					next_obs, reward, done, info = self.plot_env.step(action)
+					ee_pose = self.plot_env.get_attr('ee_pose', indices=0)[0]
+					ep_ee_pose.append(ee_pose)
+					obs = next_obs
+					success = (reward[0] >= 0) or success or done[0]
+
+					if success:
+						break
+				pixel_coords = self.plot_env.env_method('project_world_points_to_pixels', np.array(ep_ee_pose), 'agentview', (128, 128), indices=0)[0]
+				all_pixel_coords.append(list(pixel_coords))
+		print(len(all_pixel_coords), len(all_states), len(all_actions))
+		#frame = plot_frame_with_ee_pose(init_frame, all_pixel_coords)
+		#if self.use_wandb:
+			#wandb.log({"eval/frame": wandb.Image(frame)}, step=self.timesteps)
 
 def collect_rollouts(model, env, num_rollouts, max_steps, log_data=False):
     success = []
@@ -189,7 +236,7 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero-classifier",
+			project="libero_shaped_visualize",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
@@ -325,18 +372,33 @@ def main(args):
 	)
 	eval_env.seed(args.seed+10)
 
-	logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, max_steps=max_steps)
+	plot_env = make_vec_env(make_env, n_envs=1, vec_env_cls=SubprocVecEnv)
+	plot_env = DiffusionPolicyEnvWrapper(plot_env,
+		cfg=cfg,
+		num_env=1,
+		noise_state=args.noise_state,
+		standard_actions=args.standard_actions,
+		action_mag=args.action_magnitude,
+		action_mode=args.action_mode,
+		action_horizon=args.action_horizon,
+		action_play_horizon=args.action_horizon,
+		task=task,
+		agent_path=args.agent_path
+	)
+	plot_env.seed(args.seed+20)
 
-	logging_callback.evaluate(model)
+	logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, plot_env=plot_env, max_steps=max_steps)
+	#logging_callback.plot(model)
+	#logging_callback.evaluate(model)
 
 	if args.init_rollouts > 0:
 		collect_rollouts(model, env, args.init_rollouts, max_steps)	
 		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
 
-	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
-	wandb.log({
-		"eval/base_success_rate": base_success_rate
-	}, step=0)
+	#base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
+	#wandb.log({
+	#	"eval/base_success_rate": base_success_rate
+	#}, step=0)
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
@@ -385,6 +447,7 @@ def parse_args():
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
 	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--save_traj", action="store_true")
 	args = parser.parse_args()
 	return args
 

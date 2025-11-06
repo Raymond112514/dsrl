@@ -16,7 +16,7 @@ class Classifier(nn.Module):
         self.hidden_dim = hidden_dim
         self.num_layers = num_layers
         self.classifier_type = classifier_type
-        assert classifier_type in ["default", "prob", "log_prob", "exp_logit"]
+        assert classifier_type in ["default", "half", "prob", "log_prob", "exp_logit"]
 
         self.net = nn.ModuleList()
         self.net.append(nn.Linear(obs_dim + action_dim, hidden_dim))
@@ -56,11 +56,14 @@ class Classifier(nn.Module):
         if self.classifier_type == "log_prob":
             logits = -F.softplus(-logits)
             return logits
-        elif self.classifier_type = "prob":
+        elif self.classifier_type == "prob":
             logits = torch.sigmoid(logits)
             return torch.clamp(logits, -20, 20)
-        elif self.classifier_type = "quotient":
+        elif self.classifier_type == "quotient":
             logits = torch.sigmoid(logits)
             return torch.clamp(logits / (1 - logits + 1e-6), -20, 20)
+        elif self.classifier_type == "half":
+            p = torch.sigmoid(logits)
+            return torch.clamp(-torch.log(1 - p + 1e-6), -20, 20)
         else:
             return logits

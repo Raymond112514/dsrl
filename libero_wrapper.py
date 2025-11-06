@@ -49,6 +49,65 @@ def raw_obs_to_tensor_obs(obs, cfg):
 	data = TensorUtils.map_tensor(data, lambda x: safe_device(x, device='cuda:0'))
 	return data
 
+def project_world_points_to_pixels(points_world, env, camera_name='agentview', image_size=(128, 128), K=None, T_world_cam=None):
+	points_world = np.asarray(points_world, dtype=np.float32)
+	sim = env.sim
+	H, W = int(image_size[0]), int(image_size[1])
+
+	# Resolve camera id
+	def _camera_id(sim_obj, name):
+		try:
+			return sim_obj.model.camera_name2id(name)
+		except Exception:
+			try:
+				import mujoco
+				return mujoco.mj_name2id(sim_obj.model, mujoco.mjtObj.mjOBJ_CAMERA, name)
+			except Exception as e:
+				raise RuntimeError(f"Failed to resolve camera id for '{name}': {e}")
+
+	cid = _camera_id(sim, camera_name)
+
+	# Build intrinsics if not provided (MuJoCo camera looks along -Z; fx/fy from fovy)
+	if K is None:
+		fovy_rad = float(sim.model.cam_fovy[cid]) * np.pi / 180.0
+		fy = 0.5 * H / np.tan(0.5 * fovy_rad)
+		fx = fy  # square pixels and symmetric fov assumption
+		cx = 0.5 * W
+		cy = 0.5 * H
+		K = np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], dtype=np.float32)
+
+	# Build world-to-camera extrinsics if not provided
+	if T_world_cam is None:
+		cam_pos_world = np.array(sim.data.cam_xpos[cid], dtype=np.float32)
+		cam_xmat = np.array(sim.data.cam_xmat[cid], dtype=np.float32).reshape(3, 3)
+		R_c2w = cam_xmat
+		R_w2c = R_c2w.T
+		t_w2c = -R_w2c @ cam_pos_world
+		T_world_cam = np.eye(4, dtype=np.float32)
+		T_world_cam[:3, :3] = R_w2c
+		T_world_cam[:3, 3] = t_w2c
+
+	# Homogeneous transform to camera frame
+	N = points_world.shape[0]
+	points_h = np.concatenate([points_world, np.ones((N, 1), dtype=np.float32)], axis=1)
+	points_cam = (T_world_cam @ points_h.T).T[:, :3]
+
+	# MuJoCo uses -Z as the viewing direction; use -Z for perspective divide
+	z = points_cam[:, 2]
+	denom = -z
+	valid = np.abs(denom) > 1e-8
+	x_norm = np.empty_like(denom)
+	y_norm = np.empty_like(denom)
+	x_norm[:] = np.nan
+	y_norm[:] = np.nan
+	x_norm[valid] = points_cam[valid, 0] / denom[valid]
+	y_norm[valid] = points_cam[valid, 1] / denom[valid]
+
+	u = K[0, 0] * x_norm + K[0, 2]
+	# Flip sign on y to account for image coordinates increasing downward
+	v = -K[1, 1] * y_norm + K[1, 2]
+	pixels = np.stack([u, v], axis=1).astype(np.float32)
+	return pixels
 
 class LiberoGymEnvWrapper(gymnasium.Env):
 	def __init__(self, env, init_states=None, action_mag=3, max_steps=300):
@@ -73,11 +132,15 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.init_states = init_states
 		self.max_steps = max_steps
 		self.im_count = 0
+		self.reset_frame = None
+		self.ee_pose = None
 		# self.observation_space = env.observation_space
 		# self.action_space = env.action_space
 
 	def reset(self, seed=0):
 		obs = self.env.reset()
+		self.reset_frame = obs['agentview_image']
+		self.ee_pose = obs['robot0_eef_pos']
 		if self.init_states is not None:
 			init_state_idx = np.random.randint(0, self.init_states.shape[0])
 			obs = self.env.set_init_state(self.init_states[init_state_idx])
@@ -99,6 +162,7 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 			info = {}
 			for i in range(action.shape[0]):
 				obs_i, reward_i, done_i, info_i = self.env.step(action[i])
+				self.ee_pose = obs_i['robot0_eef_pos']
 				self.count += 1
 				if reward_i > 0 or done_i:
 					obs = obs_i
@@ -112,6 +176,7 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 				info = info_i
 		else:
 			obs, reward, done, info = self.env.step(action)
+			self.ee_pose = obs['robot0_eef_pos']
 			self.count += 1
 		if self.count >= self.max_steps:
 			done = True
@@ -135,6 +200,8 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 	def close(self):
 		return
 	
+	def project_world_points_to_pixels(self, points_world, camera_name='agentview', image_size=(128, 128), K=None, T_world_cam=None):
+		return project_world_points_to_pixels(points_world, self.env, camera_name=camera_name, image_size=image_size, K=K, T_world_cam=T_world_cam)
 
 
 class DiffusionPolicyEnvWrapper(VecEnvWrapper):
@@ -230,6 +297,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def get_diffusion_policy(self):
 		diffusion_policy = DiffusionPolicyWrapper(self.agent, self.task_embed)
 		return diffusion_policy, self.policy_ac_chunk, 7
+
+	def get_gripper_pos(self):
+		gripper_pos = np.asarray(self.venv.get_attr('ee_pose'))
+		pixel_coords = self.venv.env_method('project_world_points_to_pixels', gripper_pos, 'agentview', (128, 128), indices=0)
+		return np.asarray(pixel_coords)[0]
 
 	def step_async(self, actions):
 		if not self.standard_actions:
