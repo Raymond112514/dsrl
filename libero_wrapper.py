@@ -233,6 +233,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
+		print(all_embeddings)
 		task = all_embeddings[self.task.language.encode('utf-8')]
 		self.task_embed = torch.tensor(task).to(dtype=torch.float32, device=self.device)
 		self.task_embed = self.task_embed[None]

@@ -265,7 +265,6 @@ class ImplicitQLearning:
         if classifier is not None:
             shaped_rewards = classifier.rewards(observations, actions)
             rewards += 0.05 * shaped_rewards
-            print(rewards)
 
         dones = dones.squeeze(dim=-1)
         # Update Q function

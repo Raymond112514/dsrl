@@ -91,6 +91,7 @@ def main(args):
             monitor_gym=True,
             save_code=True,
             config=vars(args),
+            dir="/global/scratch/users/r112358"
         )
 
     with open('libero_cfg', 'rb') as f:
@@ -127,7 +128,7 @@ def main(args):
     obs_modality = cfg.data.obs.modality
     ObsUtils.initialize_obs_utils_with_obs_specs({"obs": obs_modality})
 
-    num_env = 4
+    num_env = 10
     env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
     env = DiffusionPolicyEnvWrapper(env, 
         cfg=cfg, 
@@ -144,16 +145,8 @@ def main(args):
     print_green("loaded env")
     
     MAX_STEPS = int(300 / args.action_horizon)
-    num_initial_rollouts = 250
-    num_eval_rollouts = 15
-
-    success_rate, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=None)
-    if args.use_wandb:
-        wandb.log({'eval/base_success_rate': success_rate}, step=0)
-
-    success_rate, transitions = collect_rollouts(env, num_initial_rollouts, MAX_STEPS, q_func=None)
-    if args.use_wandb:
-        wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
+    num_initial_rollouts = 200
+    num_eval_rollouts = 6
 
     state_dim = args.state_dim
     action_dim = args.action_horizon * 7
@@ -169,8 +162,17 @@ def main(args):
     eval_period = args.eval_period
 
     replay_buffer = ReplayBuffer(state_dim=state_dim, action_dim=action_dim, buffer_size=buffer_size, device=cfg.device)
-    replay_buffer.load(transitions)
 
+    success_rate, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=None)
+    if args.use_wandb:
+        wandb.log({'eval/base_success_rate': success_rate}, step=0)
+
+    success_rate, transitions = collect_rollouts(env, num_initial_rollouts, MAX_STEPS, q_func=None)
+    if args.use_wandb:
+        wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
+
+    replay_buffer.load(transitions)
+    
     q_network = TwinQ(state_dim, action_dim).to(cfg.device)
     v_network = ValueFunction(state_dim).to(cfg.device)
     v_optimizer = torch.optim.Adam(v_network.parameters(), lr=vf_lr)
@@ -192,14 +194,12 @@ def main(args):
         
         if step % eval_period == 0:
             success_rate, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=q_network)
-            print(success_rate)
             if args.use_wandb:
                 wandb.log({"eval/success_rate": success_rate}, step=step)
 
         batch = replay_buffer.sample(batch_size)
         batch = [b.to(cfg.device) for b in batch]
         log_dict = trainer.train(batch)
-        print_green(log_dict)
         if args.use_wandb:
             wandb.log(log_dict, step=trainer.total_it)
 
@@ -211,8 +211,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Libero Guidance Evaluation")
     parser.add_argument("--name", type=str, default="libero_guidance")
     parser.add_argument("--use_wandb", action="store_true")
-    parser.add_argument("--wandb_project", type=str, default="libero-iql-90")
-    parser.add_argument("--wandb_group", type=str, default="guidance-eval")
+    parser.add_argument("--wandb_project", type=str, default="post_iclr_libero90_filter_all")
+    parser.add_argument("--wandb_group", type=str, default="90")
 
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--task_id", type=int, default=8)
@@ -225,12 +225,12 @@ def parse_args():
     
     parser.add_argument("--state_dim", type=int, default=1024)
     parser.add_argument("--action_dim", type=int, default=7*10)
-    parser.add_argument("--buffer_size", type=int, default=100000)
+    parser.add_argument("--buffer_size", type=int, default=300000)
     parser.add_argument("--discount", type=float, default=0.99)
     parser.add_argument("--tau", type=float, default=0.005)
     parser.add_argument("--beta", type=float, default=3.0)
     parser.add_argument("--iql_tau", type=float, default=0.7)
-    parser.add_argument("--max_timesteps", type=int, default=60100)
+    parser.add_argument("--max_timesteps", type=int, default=120100)
     parser.add_argument("--vf_lr", type=float, default=3e-4)
     parser.add_argument("--qf_lr", type=float, default=3e-4)
     parser.add_argument("--batch_size", type=int, default=256)
