@@ -175,7 +175,7 @@ class CustomWandbCallback(BaseCallback):
 						break
 				pixel_coords = self.plot_env.env_method('project_world_points_to_pixels', np.array(ep_ee_pose), 'agentview', (128, 128), indices=0)[0]
 				all_pixel_coords.append(list(pixel_coords))
-		print(len(all_pixel_coords), len(all_states), len(all_actions))
+		#print(len(all_pixel_coords), len(all_states), len(all_actions))
 		#frame = plot_frame_with_ee_pose(init_frame, all_pixel_coords)
 		#if self.use_wandb:
 			#wandb.log({"eval/frame": wandb.Image(frame)}, step=self.timesteps)
@@ -236,12 +236,13 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_shaped_visualize",
+			project="libero_final",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
 			save_code=True,
-			config=vars(args)
+			config=vars(args),
+			dir="/global/scratch/users/r112358"
 		)
 
 	num_env = args.num_env
@@ -388,17 +389,17 @@ def main(args):
 	plot_env.seed(args.seed+20)
 
 	logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, plot_env=plot_env, max_steps=max_steps)
-	#logging_callback.plot(model)
-	#logging_callback.evaluate(model)
+	logging_callback.plot(model)
+	logging_callback.evaluate(model)
 
 	if args.init_rollouts > 0:
 		collect_rollouts(model, env, args.init_rollouts, max_steps)	
 		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
 
-	#base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
-	#wandb.log({
-	#	"eval/base_success_rate": base_success_rate
-	#}, step=0)
+	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
+	wandb.log({
+		"eval/base_success_rate": base_success_rate
+	})
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
@@ -446,7 +447,7 @@ def parse_args():
 	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
 	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
 	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
+	parser.add_argument("--agent_path", type=str, default="/global/scratch/users/r112358/libero90-seed1/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	parser.add_argument("--save_traj", action="store_true")
 	args = parser.parse_args()
 	return args

@@ -246,12 +246,13 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_shaped_visualize",
+			project="libero_final",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
 			save_code=True,
-			config=vars(args)
+			config=vars(args),
+			dir="/global/scratch/users/r112358"
 		)
 
 	num_env = args.num_env
