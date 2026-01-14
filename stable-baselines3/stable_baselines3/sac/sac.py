@@ -338,17 +338,19 @@ class SAC(OffPolicyAlgorithm):
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
         
             # Update classifier
-            if self.classifier is not None and self.update_classifier and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+            enough_sample = (self.reward_type == "sors" and len(self.label_buffer) > 16) or (self.reward_type != "sors" and len(self.label_buffer) > 256)
+            if self.classifier is not None and self.update_classifier and enough_sample and gradient_step % 10 == 0:
                 classifier_loss = self.train_classifier()
-                classifier_losses.append(classifier_loss)
+                #iclassifier_losses.append(classifier_loss)
         self._n_updates += gradient_steps
 
         self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
         self.logger.record("train/ent_coef", np.mean(ent_coefs))
         self.logger.record("train/actor_loss", np.mean(actor_losses))
         self.logger.record("train/critic_loss", np.mean(critic_losses))
-        if self.classifier is not None:
-            self.logger.record("train/classifier_loss", np.mean(classifier_losses))
+        #if self.classifier is not None:
+        #    self.logger.record("train/classifier_loss", np.mean(classifier_losses))
+        #    classifier_losses = []
         if len(ent_coef_losses) > 0:
             self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
 
@@ -393,12 +395,18 @@ class SAC(OffPolicyAlgorithm):
         return state_dicts, saved_pytorch_variables
     
     def train_classifier(self, batch_size: int = 256):
-        if self.reward_type == "classifier":
+        if self.reward_type in ["classifier", "gail"]:
             obs, action, label = self.label_buffer.sample(batch_size)
             obs = th.from_numpy(obs).to(self.device).float()
             action = th.from_numpy(action).to(self.device).float()
             label = th.from_numpy(label).to(self.device).float()
             loss = self.classifier.update(obs, action, label)
+            return loss
+        elif self.reward_type in ["classifier",  "rnd_bonus"]:
+            loss = self.classifier.update(self.label_buffer, batch_size=batch_size, n_epochs=1)
+            return loss
+        elif self.reward_type in ["sors", "sars"]:
+            loss = self.classifier.update(self.label_buffer, batch_size=16, n_epochs=1)
             return loss
         else:
             obs, action, reward, next_obs, done = self.label_buffer.sample(batch_size)

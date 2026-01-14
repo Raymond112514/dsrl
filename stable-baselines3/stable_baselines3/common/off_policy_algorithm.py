@@ -619,14 +619,22 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                         self.dump_logs()
                     
                     if self.label_buffer is not None:
-                        if self.reward_type == "classifier":
+                        if self.reward_type == "classifier" or self.reward_type == "rnd_bonus":
                             label = 1 if self.is_success[idx] else 0
                             for data in self.trajectory_cache[idx]:
                                 obs = data['obs']
                                 action = data['action'].reshape(-1)
                                 self.label_buffer.add(obs, action, label)
-                        elif self.reward_type == "q_reward":
+                        elif self.reward_type == "gail":
+                            for data in self.trajectory_cache[idx]:
+                                obs = data['obs']
+                                action = data['action'].reshape(-1)
+                                self.label_buffer.add(obs, action, 0)
+                        elif self.reward_type == "sors":
                             self.label_buffer.add(self.trajectory_cache[idx])
+                        elif self.reward_type == "sars":
+                            label = 1 if self.is_success[idx] else 0
+                            self.label_buffer.add(self.trajectory_cache[idx], label)
                         else:
                             self.label_buffer.add(self.trajectory_cache[idx])
 

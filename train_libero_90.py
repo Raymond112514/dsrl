@@ -236,7 +236,7 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_final",
+			project="libero_final_new",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
@@ -342,7 +342,7 @@ def main(args):
 		target_entropy="auto" if args.target_ent == -1 else args.target_ent,    # Automatic target entropy
 		use_sde=False,
 		sde_sample_freq=-1,
-		tensorboard_log=f"./logs/sac_libero/",
+		tensorboard_log=f"/global/scratch/users/r112358/logs/sac_libero/",
 		verbose=1,
 		policy_kwargs=policy_kwargs,
 		actor_gradient_steps=args.actor_gradient_steps,
@@ -351,8 +351,8 @@ def main(args):
 
 	# Set up checkpoint callback to save models periodically
 	checkpoint_callback = CheckpointCallback(
-		save_freq=100000000,
-		save_path="./models/sac_libero/",
+		save_freq=5000,
+		save_path="/global/scratch/users/r112358/models/libero_90_base/",
 		name_prefix=args.name if len(args.name) > 0 else 'libero_policy',
 		save_vecnormalize=True,
 	)
@@ -393,7 +393,7 @@ def main(args):
 	logging_callback.evaluate(model)
 
 	if args.init_rollouts > 0:
-		collect_rollouts(model, env, args.init_rollouts, max_steps)	
+		collect_rollouts(model, env, args.init_rollouts, max_steps, log_data=True)	
 		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
 
 	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
@@ -407,10 +407,6 @@ def main(args):
 		total_timesteps=1000000,
 		callback = callbacks
 	)
-
-	# Save the final model
-	if len(args.name) > 0:
-		model.save(f"models/sac_libero/{args.name}")
 
 	# Close environment and wandb
 	env.close()

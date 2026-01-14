@@ -115,7 +115,7 @@ class CustomWandbCallback(BaseCallback):
 
 	def evaluate(self, agent, deterministic=False):
 		print('running eval')
-		self.plot(agent)
+		#self.plot(agent)
 		if self.eval_episodes > 0:
 			with torch.no_grad():
 				success = []
@@ -246,7 +246,7 @@ def main(args):
 	if args.use_wandb:
 		# Initialize wandb
 		wandb.init(
-			project="libero_final",
+			project="libero_final_new",
 			name=args.name,
 			monitor_gym=True,
 			group="task13",
@@ -317,8 +317,8 @@ def main(args):
 		for _ in range(args.use_layer_norm):
 			post_linear_modules.append(torch.nn.LayerNorm)
    
-	classifier = Classifier(1024, 7 * args.action_horizon, classifier_type="default").to(cfg.device)
-	label_buffer = LabelBuffer(args.action_horizon)
+	classifier = Classifier(1024, 28, classifier_type=args.classifier_type).to(cfg.device)
+	label_buffer = LabelBuffer(obs_dim=1024, act_dim=28)
 
 	# Define policy network architecture
 	policy_kwargs = dict(
@@ -410,7 +410,7 @@ def main(args):
 	logging_callback.evaluate(model)
 
 	if args.init_rollouts > 0:
-		_, success_transitions, failed_transitions = collect_rollouts(model, env, args.init_rollouts, max_steps)	
+		_, success_transitions, failed_transitions = collect_rollouts(model, env, args.init_rollouts, max_steps, log_data=True)	
 		logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * 4)
   
 		for data in success_transitions:
@@ -435,7 +435,7 @@ def main(args):
 	base_success_rate, _, _ = collect_rollouts(model, eval_env, 10, max_steps=max_steps, log_data=False)
 	wandb.log({
 		"eval/base_success_rate": base_success_rate
-	}, step=0)
+	})
 
 	callbacks = [checkpoint_callback, logging_callback]
 	# Train the agent
@@ -485,6 +485,7 @@ def parse_args():
 	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	parser.add_argument("--reward_scale", type=float, default=0.05)
+	parser.add_argument("--classifier_type", type=str, default="default")
 	args = parser.parse_args()
 	return args
 
