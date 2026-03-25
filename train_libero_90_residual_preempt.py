@@ -148,7 +148,7 @@ class CustomWandbCallback(BaseCallback):
                         atomic_save_pickle(callback_state, os.path.join(self.checkpoint_dir, "callback_state.pkl"))
 
 def main(args):
-    checkpoint_dir = os.path.join('/global/scratch/users/r112358/run_cache', get_checkpoint_dir(args))
+    checkpoint_dir = os.path.join('/global/scratch/users/r112358/run_cache_new', get_checkpoint_dir(args))
     checkpoint_path = os.path.join(checkpoint_dir, "sac_model.zip")
     resume_training = os.path.exists(checkpoint_path)
     
@@ -226,7 +226,7 @@ def main(args):
         
         if args.shaping_type:
             reward_model = RewardModel(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, function_type=args.function_type, device=cfg.device, retention_rate=args.retention_rate, kde_bandwidth=args.kde_bandwidth).to(cfg.device)
-            buffer = Buffer(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, retention_rate=args.retention_rate, balanced=False)
+            buffer = Buffer(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, retention_rate=args.retention_rate, balanced=True)
             reward_model.load(os.path.join(checkpoint_dir, "classifier.pth"), device=cfg.device)
             buffer.load(os.path.join(checkpoint_dir, "label_buffer.npz"))
             model.classifier = reward_model
@@ -277,7 +277,7 @@ def main(args):
 
         if args.shaping_type:
             reward_model = RewardModel(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, function_type=args.function_type, device=cfg.device, retention_rate=args.retention_rate, kde_bandwidth=args.kde_bandwidth).to(cfg.device)
-            buffer = Buffer(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, retention_rate=args.retention_rate, balanced=False)
+            buffer = Buffer(obs_dim=env.observation_space.shape[0], act_dim=28, shaping_type=args.shaping_type, retention_rate=args.retention_rate, balanced=True)
 
         model = SAC(
             "MlpPolicy",
@@ -417,8 +417,8 @@ def parse_args():
     parser.add_argument("--agent_path", type=str, default='/global/scratch/users/r112358/libero90_all_seed3/libero90_25traj_base_act4', help="Path to pretrained diffusion policy")
     parser.add_argument("--residual_scale", type=float, default=0.01, help="Scale factor for residual actions")
     parser.add_argument("--reward_scale", type=float, default=0.01, help="Reward scale") 
-    parser.add_argument("--shaping_type", type=str, default=None, help="Use classifier")
-    parser.add_argument("--function_type", type=str, default=None, help="Function type")
+    parser.add_argument("--shaping_type", type=str, default="classifier", help="Use classifier")
+    parser.add_argument("--function_type", type=str, default="default", help="Function type")
 
     parser.add_argument("--retention_rate", type=float, default=0.1, help="")
     parser.add_argument("--kde_bandwidth", type=float, default=0.2, help="")

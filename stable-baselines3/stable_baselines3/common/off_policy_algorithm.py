@@ -20,6 +20,7 @@ from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, Rollout
 from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.her.her_replay_buffer import HerReplayBuffer
+import imageio
 
 SelfOffPolicyAlgorithm = TypeVar("SelfOffPolicyAlgorithm", bound="OffPolicyAlgorithm")
 
@@ -107,7 +108,9 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         sde_support: bool = True,
         supported_action_spaces: Optional[tuple[type[spaces.Space], ...]] = None,
         label_buffer = None,
-        reward_type=None
+        reward_type=None,
+        alpha=False,
+        gvl=None,
     ):
         super().__init__(
             policy=policy,
@@ -145,6 +148,9 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.visited_size = 0
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
+        self.alpha = alpha
+        self.pool_idx = 1
+        self.gvl = gvl
 
         # Update policy keyword arguments
         if sde_support:
@@ -572,10 +578,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             actions, buffer_actions = self._sample_action(learning_starts, action_noise, env.num_envs)
 
             # Rescale and perform action
+            print(f"Access from off policy: {env.imgs['cam0'].shape}")
             new_obs, rewards, dones, infos = env.step(actions)
-            visited = env.get_gripper_pos()
-            self.visited[self.visited_size: self.visited_size+visited.shape[0]] = visited
-            self.visited_size += visited.shape[0]
 
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
@@ -617,8 +621,17 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                     # Log training infos
                     if log_interval is not None and self._episode_num % log_interval == 0:
                         self.dump_logs()
+
+                    if self.alpha:
+                        label = 1 if self.is_success[idx] else 0
+                        for data in self.trajectory_cache[idx]:
+                            obs = data['obs']
+                            action = data['action'].reshape(-1)
+                            self.label_buffer.add(obs, action, label, self.pool_idx)
+                        if label == 1:
+                            self.pool_idx = 3 - self.pool_idx
                     
-                    if self.label_buffer is not None:
+                    if self.label_buffer is not None and not self.alpha:
                         if self.reward_type == "classifier" or self.reward_type == "rnd_bonus":
                             label = 1 if self.is_success[idx] else 0
                             for data in self.trajectory_cache[idx]:

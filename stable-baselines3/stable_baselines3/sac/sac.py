@@ -122,11 +122,13 @@ class SAC(OffPolicyAlgorithm):
         action_norm_regularization: float = 0.0,
         classifier=None,
         label_buffer=None, 
+        gvl=None,
         offset=0,
         reward_type=None,
         train_policy_only=False,
         update_classifier=True,
-        scale=0.01
+        scale=0.01,
+        alpha=False
     ):
         super().__init__(
             policy,
@@ -155,7 +157,9 @@ class SAC(OffPolicyAlgorithm):
             supported_action_spaces=(spaces.Box,),
             support_multi_env=True,
             label_buffer=label_buffer,
-            reward_type=reward_type
+            gvl=gvl,
+            reward_type=reward_type,
+            alpha=alpha
         )
 
         self.target_entropy = target_entropy
@@ -172,6 +176,7 @@ class SAC(OffPolicyAlgorithm):
         self.train_policy_only = train_policy_only
         self.scale = scale
         self.update_classifier=update_classifier
+        self.gvl = gvl
         if _init_setup_model:
             self._setup_model()
 
@@ -338,9 +343,12 @@ class SAC(OffPolicyAlgorithm):
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
         
             # Update classifier
-            enough_sample = (self.reward_type == "sors" and len(self.label_buffer) > 16) or (self.reward_type != "sors" and len(self.label_buffer) > 256)
+            if self.label_buffer is None:
+                enough_sample = False
+            else:
+                enough_sample = (self.reward_type == "sors" and len(self.label_buffer) > 16) or (self.reward_type != "sors" and len(self.label_buffer) > 256)
             if self.classifier is not None and self.update_classifier and enough_sample and gradient_step % 10 == 0:
-                classifier_loss = self.train_classifier()
+                classifier_loss = self.train_classifier(batch_size=128)
                 #iclassifier_losses.append(classifier_loss)
         self._n_updates += gradient_steps
 

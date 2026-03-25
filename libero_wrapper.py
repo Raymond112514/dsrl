@@ -18,19 +18,10 @@ from torchvision import transforms
 from libero.lifelong.utils import *
 from libero_utils import task_to_scene_task
 
-
-
-
 def raw_obs_to_tensor_obs(obs, cfg):
-	"""
-	Prepare the tensor observations as input for the algorithm.
-	"""
-
 	data = {
 		"obs": {},
-		# "task_emb": task_emb.repeat(env_num, 1),
 	}
-
 	all_obs_keys = []
 	for modality_name, modality_list in cfg.data.obs.modality.items():
 		for obs_name in modality_list:
@@ -42,10 +33,6 @@ def raw_obs_to_tensor_obs(obs, cfg):
 				torch.from_numpy(obs[cfg.data.obs_key_mapping[obs_name]]),
 				obs_key=obs_name,
 			).float()
-
-	# for key in data["obs"]:
-		# data["obs"][key] = torch.stack(data["obs"][key])
-
 	data = TensorUtils.map_tensor(data, lambda x: safe_device(x, device='cuda:0'))
 	return data
 
@@ -111,7 +98,6 @@ def project_world_points_to_pixels(points_world, env, camera_name='agentview', i
 
 class LiberoGymEnvWrapper(gymnasium.Env):
 	def __init__(self, env, init_states=None, action_mag=3, max_steps=300):
-		# super().__init__()
 		super(LiberoGymEnvWrapper, self).__init__() 
 		self.env = env
 		action_space = spaces.Box(
@@ -134,8 +120,6 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.im_count = 0
 		self.reset_frame = None
 		self.ee_pose = None
-		# self.observation_space = env.observation_space
-		# self.action_space = env.action_space
 
 	def reset(self, seed=0):
 		obs = self.env.reset()
@@ -187,12 +171,8 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 				obs_out = obs[k].flatten()
 			else:
 				obs_out = np.concatenate((obs_out, obs[k].flatten()), axis=0)
-		# plt.imshow(obs['agentview_image'])
-		# plt.savefig(f'./libero_im/im{self.im_count}_{self.count}.png')
-		# plt.close()
 		self.im_count += 1
 		return obs_out, reward, done, False, info
-		# return np.zeros(1024).astype(np.float32), 0, False, False, {}
 	
 	def render(self):
 		return
@@ -234,8 +214,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		else:
 			self.action_horizon = action_horizon
 		action_len = self.action_horizon
-		# if standard_actions:
-			# action_mag = 1
 		action_space = spaces.Box(
 			low=-action_mag*np.ones(7*action_len),
 			high=action_mag*np.ones(7*action_len),
@@ -286,7 +264,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
 		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
-		#with open('/home/ajwagen/research/exploratory_bc/diffusion-policy-libero/data_buffers/libero_commands_bert_embeddings.pkl', 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
 		task = all_embeddings[self.task.language.encode('utf-8')]

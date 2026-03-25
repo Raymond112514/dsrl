@@ -48,7 +48,7 @@ from utils import plot_frame_with_ee_pose, plot_heatmap_helper, plot_frame_with_
 MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
-	def __init__(self, log_freq=1000, classifier=None, use_wandb=True, name=None, logging_env=None, plot_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
+	def __init__(self, log_freq=1000, task_id=-1, classifier=None, use_wandb=True, name=None, logging_env=None, plot_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
 		super().__init__(verbose)
 		self.log_freq = log_freq
 		self.episode_rewards = []
@@ -66,6 +66,7 @@ class CustomWandbCallback(BaseCallback):
 		self.timesteps = 0
 		self.plot_env = plot_env
 		self.classifier = classifier
+		self.task_id = task_id 
 
 	def _on_step(self):
 		# Accumulate rewards
@@ -97,6 +98,11 @@ class CustomWandbCallback(BaseCallback):
 				self.success_rate = 0
 				self.success_count = 0
 
+			if self.classifier is not None and False:
+			    classifier_dir = f"/global/scratch/users/r112358/classifier/task{self.task_id}"
+			    os.makedirs(classifier_dir, exist_ok=True)
+			    torch.save(self.classifier.state_dict(), f"/global/scratch/users/r112358/classifier/task{self.task_id}/classifier_{self.timesteps}.pt")
+
 		if self.timesteps % self.eval_interval == 0:
 			self.evaluate(self.locals['self'], deterministic=False)
 		return True
@@ -114,21 +120,35 @@ class CustomWandbCallback(BaseCallback):
 		self.timesteps = timesteps
 
 	def evaluate(self, agent, deterministic=False):
-		print('running eval')
 		#self.plot(agent)
+		all_pixel_coords = []
 		if self.eval_episodes > 0:
 			with torch.no_grad():
 				success = []
 				for i in range(self.eval_episodes):
 					obs = self.logging_env.reset()
 					success_i = np.zeros(obs.shape[0])
-
+					ep_ee_pose = [[self.logging_env.get_attr('ee_pose', indices=k)[0].copy()] for k in range(self.logging_env.num_env)]
 					for t in range(self.max_steps):
 						action, _ = agent.predict(obs, deterministic=deterministic)
 						next_obs, reward, done, info = self.logging_env.step(action)
 						obs = next_obs
 						success_i[reward >= 0] = 1
+						for k in range(self.logging_env.num_env):
+							if not success_i[k]:
+								ep_ee_pose[k].append(self.logging_env.get_attr('ee_pose', indices=k)[0].copy())
 					success.extend(success_i)
+
+					for k in range(self.logging_env.num_env):
+					    pixel_coords = self.logging_env.env_method('project_world_points_to_pixels', np.array(ep_ee_pose[k]), 'agentview', (128, 128), indices=k)[0]
+					    all_pixel_coords.append(pixel_coords.copy())
+					    #print(len(all_pixel_coords))
+				
+				#dir_path = f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}"
+				#os.makedirs(dir_path, exist_ok=True)
+				#with open(f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}/{self.timesteps}_coords.pkl", "wb") as f:
+				#	pickle.dump(all_pixel_coords, f)
+				#	print(f"Saving pixel coords")
 				success_rate = np.mean(success)
 				if self.use_wandb:
 					if deterministic:
@@ -139,7 +159,6 @@ class CustomWandbCallback(BaseCallback):
 						wandb.log({
 							"eval/success_rate": success_rate
 						}, step=self.timesteps)
-		#self.plot_heatmap(agent)
 
 	def plot_heatmap(self, agent):
 		if agent.visited_size < 100:
@@ -186,6 +205,12 @@ class CustomWandbCallback(BaseCallback):
 				all_rewards.append(reward)
 
 		frame, global_frame = plot_frame_with_ee_pose_reward(init_frame, all_pixel_coords, all_rewards)
+		dir_path = f"/global/scratch/users/r112358/reward_plot"
+		os.makedirs(dir_path, exist_ok=True)
+		with open(f"/global/scratch/users/r112358/reward_plot/{self.timesteps}_coords.pkl", "wb") as f:
+		    pickle.dump(all_pixel_coords, f)
+		with open(f"/global/scratch/users/r112358/reward_plot/{self.timesteps}_rewards.pkl", "wb") as f:
+		    pickle.dump(all_rewards, f)
 		if self.use_wandb:
 			wandb.log({"eval/normalized": wandb.Image(frame)}, step=self.timesteps)
 			wandb.log({"eval/unnormalized": wandb.Image(global_frame)}, step=self.timesteps)
@@ -405,7 +430,7 @@ def main(args):
 	)
 	plot_env.seed(args.seed+20)
 
-	logging_callback = CustomWandbCallback(log_freq=max_steps, classifier=classifier, plot_env=plot_env, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, max_steps=max_steps)
+	logging_callback = CustomWandbCallback(log_freq=max_steps, task_id=args.task_id, classifier=classifier, plot_env=plot_env, use_wandb=args.use_wandb, name=args.name if len(args.name) > 0 else None, logging_env=eval_env, max_steps=max_steps)
 
 	logging_callback.evaluate(model)
 
