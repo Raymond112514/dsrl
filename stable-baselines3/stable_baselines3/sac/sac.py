@@ -128,7 +128,8 @@ class SAC(OffPolicyAlgorithm):
         train_policy_only=False,
         update_classifier=True,
         scale=0.01,
-        alpha=False
+        alpha=False,
+        no_repulsion=False
     ):
         super().__init__(
             policy,
@@ -159,7 +160,8 @@ class SAC(OffPolicyAlgorithm):
             label_buffer=label_buffer,
             gvl=gvl,
             reward_type=reward_type,
-            alpha=alpha
+            alpha=alpha,
+            no_repulsion=no_repulsion
         )
 
         self.target_entropy = target_entropy

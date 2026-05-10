@@ -120,10 +120,14 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.im_count = 0
 		self.reset_frame = None
 		self.ee_pose = None
+		self.reset_count = 0
+		self.cached_img = None
 
 	def reset(self, seed=0):
 		obs = self.env.reset()
+		self.reset_count += 1
 		self.reset_frame = obs['agentview_image']
+		self.cached_img = obs['agentview_image']
 		self.ee_pose = obs['robot0_eef_pos']
 		if self.init_states is not None:
 			init_state_idx = np.random.randint(0, self.init_states.shape[0])
@@ -172,6 +176,7 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 			else:
 				obs_out = np.concatenate((obs_out, obs[k].flatten()), axis=0)
 		self.im_count += 1
+		self.cached_img = obs['agentview_image']
 		return obs_out, reward, done, False, info
 	
 	def render(self):
@@ -384,7 +389,6 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def _proc_images(self, img_dict, size=(128, 128)):
 		torch_imgs = dict()
 		for i, k in enumerate(self.img_keys):
-			# bgr_img = img_dict[k][:, :, :3]
 			torch_imgs[f"cam{i}"] = None
 			for j in range(len(img_dict[k])):
 				bgr_img = torch.permute(img_dict[k][j], [1, 2, 0]).detach().cpu().numpy()

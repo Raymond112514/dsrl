@@ -54,7 +54,7 @@ class Classifier(nn.Module):
 
     def rewards(self, obs, action):
         logits = self.forward(obs, action).squeeze(-1)
-        logits = torch.clamp(logits, -20, 20)
+#        logits = torch.clamp(logits, -20, 20)
         if self.classifier_type == "log_prob":
             logits = -F.softplus(-logits)
             return logits

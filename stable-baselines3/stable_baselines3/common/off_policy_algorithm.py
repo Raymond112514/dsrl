@@ -21,9 +21,9 @@ from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.her.her_replay_buffer import HerReplayBuffer
 import imageio
+import sys
 
 SelfOffPolicyAlgorithm = TypeVar("SelfOffPolicyAlgorithm", bound="OffPolicyAlgorithm")
-
 
 class OffPolicyAlgorithm(BaseAlgorithm):
     """
@@ -111,6 +111,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         reward_type=None,
         alpha=False,
         gvl=None,
+        no_repulsion=False
     ):
         super().__init__(
             policy=policy,
@@ -150,7 +151,9 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.train_freq = train_freq
         self.alpha = alpha
         self.pool_idx = 1
-        self.gvl = gvl
+        self.gvl = True
+        self.no_repulsion = no_repulsion
+        print(f"No repulsion is set to: {self.no_repulsion}")
 
         # Update policy keyword arguments
         if sde_support:
@@ -338,6 +341,9 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         assert isinstance(self.train_freq, TrainFreq)  # check done in _setup_learn()
 
         while self.num_timesteps < total_timesteps:
+           # if self._episode_num >= 800:
+            #    sys.exit()
+            
             rollout = self.collect_rollouts(
                 self.env,
                 train_freq=self.train_freq,
@@ -454,6 +460,45 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         but can be used for other purposes
         """
         pass
+
+    def _store_labeled_transition(
+        self,
+        replay_buffer,
+        trajectory_cache,
+        env_idx: int,
+        n_envs: int,
+    ):
+        if len(trajectory_cache) == 0:
+            return
+        imgs = np.array([step["img"] for step in trajectory_cache])
+        try:        
+            gvl_reward = self.gvl.get_reward(imgs)
+            shaped_reward = gvl_reward / 100.0
+        except:
+            shaped_reward = np.zeros(len(trajectory_cache), dtype=np.float32)
+        print(shaped_reward.flatten())
+        for step_idx, step in enumerate(trajectory_cache):
+            self._last_obs[env_idx] = step["obs"].copy()
+            if self._last_original_obs is not None:
+                self._last_original_obs[env_idx] = step["obs"].copy()
+
+            new_obs = self._last_obs.copy()
+            new_obs[env_idx] = step["next_obs"].copy()
+
+            buffer_action = np.zeros((n_envs, *step["action"].shape), dtype=step["action"].dtype)
+            buffer_action[env_idx] = step["action"]
+
+            reward = np.zeros(n_envs, dtype=np.float32)
+            reward[env_idx] = step['reward'] + shaped_reward[step_idx]
+
+            dones = np.zeros(n_envs, dtype=bool)
+            dones[env_idx] = bool(step["done"])
+
+            infos = [{} for _ in range(n_envs)]
+            infos[env_idx] = step.get("info", {})
+
+            self._store_transition(replay_buffer, buffer_action, new_obs, reward, dones, infos)  
+
 
     def _store_transition(
         self,
@@ -574,11 +619,14 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                 # Sample a new noise matrix
                 self.actor.reset_noise(env.num_envs)
 
+            imgs = None
+            if self.gvl is not None:
+                imgs = np.array(env.get_attr('cached_img'))
             # Select action randomly or according to policy
+            
             actions, buffer_actions = self._sample_action(learning_starts, action_noise, env.num_envs)
 
             # Rescale and perform action
-            print(f"Access from off policy: {env.imgs['cam0'].shape}")
             new_obs, rewards, dones, infos = env.step(actions)
 
             self.num_timesteps += env.num_envs
@@ -592,13 +640,24 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
             # Retrieve reward and episode length if using Monitor wrapper
             self._update_info_buffer(infos, dones)
- 
+
             for i in range(env.num_envs):
-                self.trajectory_cache[i].append(dict(obs=self._last_obs[i].copy(), action=buffer_actions[i].copy(), reward=rewards[i], next_obs=new_obs[i].copy(), done=dones[i]))
+                step_data = dict(
+                    obs=self._last_obs[i].copy(),
+                    action=buffer_actions[i].copy(),
+                    reward=rewards[i],
+                    next_obs=new_obs[i].copy(),
+                    done=dones[i],
+                    info=infos[i],
+                )
+                if imgs is not None:
+                    step_data["img"] = imgs[i].copy()
+                self.trajectory_cache[i].append(step_data)
                 self.is_success = self.is_success | (rewards == 0)
             
-            # Store data in replay buffer (normalized action and unnormalized observation)
-            self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
+            # If not doing gvl, store data in replay buffer (normalized action and unnormalized observation)
+            if self.gvl is None:
+                self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
 
             self._update_current_progress_remaining(self.num_timesteps, self._total_timesteps)
 
@@ -609,6 +668,10 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._on_step()
 
             for idx, done in enumerate(dones):
+                # If using gvl, store labeled transitions when trajectory ends.
+                if self.gvl is not None and (done or self.is_success[idx]):
+                    self._store_labeled_transition(replay_buffer, self.trajectory_cache[idx], idx, env.num_envs)
+
                 if done or self.is_success[idx]:
                     # Update stats
                     num_collected_episodes += 1
@@ -621,6 +684,15 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                     # Log training infos
                     if log_interval is not None and self._episode_num % log_interval == 0:
                         self.dump_logs()
+
+                    if self.no_repulsion:
+                        label = 1 if self.is_success[idx] else 0
+                        for data in self.trajectory_cache[idx]:
+                            obs = data['obs']
+                            action = data['action'].reshape(-1)
+                            self.label_buffer.add(obs, action, 0)
+                            if label == 1:
+                                self.label_buffer.add(obs, action, 1)
 
                     if self.alpha:
                         label = 1 if self.is_success[idx] else 0
@@ -651,9 +723,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                         else:
                             self.label_buffer.add(self.trajectory_cache[idx])
 
-                        #print(f"End of trajectory: {len(self.trajectory_cache[idx])}, the label is {label}, current buffer size: {len(self.label_buffer)}, now reseting cache")
-                    self.trajectory_cache = [[] for _ in range(env.num_envs)]
-                    self.is_success = np.zeros(env.num_envs, dtype=bool)
+                    self.trajectory_cache[idx] = []
+                    self.is_success[idx] = False
         callback.on_rollout_end()
 
         return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training)
