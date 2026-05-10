@@ -1082,7 +1082,8 @@ class DiffusionTransformerAgent(BaseAgent):
             noise_actions = self.diffusion_schedule.step(
                 model_output=noise_pred, timestep=timestep, sample=noise_actions
             ).prev_sample
-        q_val = q_func(imfeat.reshape(B * n_samples_per_action, -1), initial_noise.reshape(B * n_samples_per_action, -1))
+        # score using initial noise (consistent with classifier training on noise-space actions)
+        q_val = q_func.rewards(imfeat.reshape(B * n_samples_per_action, -1), initial_noise.reshape(B * n_samples_per_action, -1))
         q_val_reshaped = q_val.reshape(B, n_samples_per_action)  # (B, n_samples_per_action)
         best_indices = torch.argmax(q_val_reshaped, dim=1)  # (B,) - index of best sample for each batch
         denoised_actions_reshaped = noise_actions.reshape(B, n_samples_per_action, self.ac_chunk, self.ac_dim)

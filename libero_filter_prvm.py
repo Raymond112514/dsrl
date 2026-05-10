@@ -62,7 +62,7 @@ def collect_rollouts(env, num_rollouts, max_steps, q_func=None, n_actions=8):
         is_success = np.zeros(env.num_envs, dtype=bool)
         for _ in range(max_steps):
             next_obs, reward, done, info, action_diffusion = env.step_rand(
-                q_func=q_func
+                q_func=q_func, n_actions=n_actions
             )
             action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
             for k in range(env.num_envs):

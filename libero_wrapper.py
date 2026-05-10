@@ -325,21 +325,38 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 ## imfeat: self.im_tokens
 ## task: self.task_embed
 
-	def step_rand(self, q_func):
+	def step_rand(self, q_func=None, n_actions=8):
+		n = self.num_env * n_actions if q_func is not None else self.num_env
+		noise = torch.randn(n, self.policy_ac_chunk, 7).to(device=self.device)
+		initial_noise = noise.clone()
+
+		im_tokens_in = torch.repeat_interleave(self.im_tokens, n_actions, dim=0) if q_func is not None else self.im_tokens
+		proprio_in   = torch.repeat_interleave(self.proprio,   n_actions, dim=0) if q_func is not None else self.proprio
+		task_in      = torch.repeat_interleave(self.task_embed, n_actions, dim=0) if q_func is not None else self.task_embed
+
+		denoised = self.agent.diffuse_noise(noise, None, proprio_in, imfeat=im_tokens_in, task=task_in).detach()
+
 		if q_func is not None:
-			action_diffusion, _ = self.agent.get_actions_with_filter(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=32)
-			action_diffusion = action_diffusion.detach().cpu().numpy()
-		else:
-			action_diffusion = self.agent.get_actions(imgs=self.imgs, obs=self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
+			scores = q_func.rewards(
+				im_tokens_in.reshape(n, -1),
+				initial_noise.reshape(n, -1),
+			).reshape(self.num_env, n_actions)
+			best_idx = torch.argmax(scores, dim=1)
+			idx = torch.arange(self.num_env)
+			denoised      = denoised.reshape(self.num_env, n_actions, self.policy_ac_chunk, 7)[idx, best_idx]
+			initial_noise = initial_noise.reshape(self.num_env, n_actions, self.policy_ac_chunk, 7)[idx, best_idx]
+
+		action_diffusion = denoised.cpu().numpy()
+		action_out       = initial_noise.cpu().numpy()   # noise-space: used for label buffer
 
 		if self.action_mode == 'standard':
 			if self.action_horizon == 1:
-				action_diffusion = action_diffusion[:,0]
+				action_diffusion = action_diffusion[:, 0]
+				action_out       = action_out[:, 0:1]
 		elif self.action_mode == 'repeat':
-			if self.action_horizon > 1:
-				action_diffusion = action_diffusion[:, :self.action_horizon]
-			else:
-				action_diffusion = action_diffusion[:,:1]
+			action_diffusion = action_diffusion[:, :max(1, self.action_horizon)]
+			action_out       = action_out[:, :max(1, self.action_horizon)]
+
 		self.venv.step_async(action_diffusion)
 		obs, reward, done, info = self.venv.step_wait()
 		obs, im_tokens, imgs, proprio = self.process_obs(obs)
@@ -352,7 +369,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			info[i]['im_tokens'] = im_tokens[i]
 			info[i]['imgs'] = {'cam0': imgs['cam0'][i][None, ...], 'cam1': imgs['cam1'][i][None, ...]}
 			info[i]['proprio'] = proprio[i]
-		return obs_out.detach().cpu().numpy(), reward, done, info, action_diffusion
+		return obs_out.detach().cpu().numpy(), reward, done, info, action_out
             
 	def sample_actions(self, imgs, proprio, im_tokens, q_func=None):
 		if q_func is not None:
