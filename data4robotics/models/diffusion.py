@@ -1055,7 +1055,8 @@ class DiffusionTransformerAgent(BaseAgent):
         ## s_t shape: (B * n_samples_per_action, 2, 256)
         ## noise_actions shape: (B * n_samples_per_action, chunk_size, 7)
         ## imfeat shape: (B * n_samples_per_action, 2, 512)
-        #print(f"s_t shape: {s_t.shape}, noise_actions shape: {noise_actions.shape}, imfeat shape: {imfeat.shape}")
+        
+        initial_noise = noise_actions.clone()
 
         # set number of steps
         eval_steps = self._eval_diffusion_steps
@@ -1081,15 +1082,14 @@ class DiffusionTransformerAgent(BaseAgent):
             noise_actions = self.diffusion_schedule.step(
                 model_output=noise_pred, timestep=timestep, sample=noise_actions
             ).prev_sample
-        q_val = q_func(imfeat.reshape(B * n_samples_per_action, -1), noise_actions.reshape(B * n_samples_per_action, -1))
-        #q_val, _ = torch.min(q_val, dim=1, keepdim=True) ## (B * n_samples_per_action, 1)
+        q_val = q_func(imfeat.reshape(B * n_samples_per_action, -1), initial_noise.reshape(B * n_samples_per_action, -1))
         q_val_reshaped = q_val.reshape(B, n_samples_per_action)  # (B, n_samples_per_action)
         best_indices = torch.argmax(q_val_reshaped, dim=1)  # (B,) - index of best sample for each batch
-        noise_actions_reshaped = noise_actions.reshape(B, n_samples_per_action, self.ac_chunk, self.ac_dim)
-        best_actions = noise_actions_reshaped[torch.arange(B), best_indices]  # (B, ac_chunk, ac_dim)
+        denoised_actions_reshaped = noise_actions.reshape(B, n_samples_per_action, self.ac_chunk, self.ac_dim)
+        best_actions = denoised_actions_reshaped[torch.arange(B), best_indices]  # (B, ac_chunk, ac_dim)
         all_indices = torch.arange(n_samples_per_action, device=best_indices.device)
         mask = all_indices.unsqueeze(0).expand(B, n_samples_per_action) != best_indices.unsqueeze(1)
-        bad_actions = noise_actions_reshaped[mask].reshape(B, n_samples_per_action - 1, self.ac_chunk, self.ac_dim)
+        bad_actions = denoised_actions_reshaped[mask].reshape(B, n_samples_per_action - 1, self.ac_chunk, self.ac_dim)
         return best_actions, bad_actions #(B, n_samples_per_action, ac_chunk, ac_dim)
 
 

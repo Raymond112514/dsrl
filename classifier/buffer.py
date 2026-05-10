@@ -4,7 +4,7 @@ class LabelBuffer:
     def __init__(self, max_size=100000):
         self.max_size = max_size
         self.obs = np.zeros((max_size, 1024))
-        self.action = np.zeros((max_size, 70))
+        self.action = np.zeros((max_size, 28))
         self.label = np.zeros((max_size))
         self.size = 0
         
