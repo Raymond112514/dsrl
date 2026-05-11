@@ -15,7 +15,7 @@ import gymnasium
 import numpy as np
 
 import sys
-sys.path.append('/global/home/users/r112358/dsrl/stable-baselines3')
+sys.path.insert(0, '/home/raymond112514/dsrl/stable-baselines3')
 
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import CheckpointCallback
@@ -45,7 +45,7 @@ from PIL import Image
 MAX_STEPS = 300/4
 
 class CustomWandbCallback(BaseCallback):
-	def __init__(self, log_freq=1000, save_traj=False, use_wandb=True, classifier=None, name=None, logging_env=None, plot_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
+	def __init__(self, log_freq=1000, use_wandb=True, classifier=None, name=None, logging_env=None, plot_env=None, eval_interval=1e3, eval_episodes=10, verbose=0, max_steps=-1):
 		super().__init__(verbose)
 		self.log_freq = log_freq
 		self.episode_rewards = []
@@ -61,7 +61,6 @@ class CustomWandbCallback(BaseCallback):
 		self.max_steps = max_steps
 		self.initial_timesteps = 0
 		self.timesteps = 0
-		self.save_traj=save_traj
 		self.plot_env = plot_env
 		self.classifier = classifier
 
@@ -284,10 +283,10 @@ def main(args):
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg, 
 		num_env=num_env, 
-		noise_state=args.noise_state, 
-		standard_actions=args.standard_actions, 
+		noise_state=False, 
+		standard_actions=False, 
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
+		action_mode="standard",
 		action_horizon=args.action_horizon,
 		action_play_horizon=args.action_horizon,
 		task=task,
@@ -314,10 +313,10 @@ def main(args):
 		log_std_init=0.0,
 		post_linear_modules=post_linear_modules,
 		n_critics=args.n_critics,
-		standard_gauss_init=args.standard_gauss_init,
+		standard_gauss_init=False,
 	)
 	replay_buffer_kwargs = dict(
-		offline_mix_ratio=args.offline_mix_ratio,
+		offline_mix_ratio=-1,
 	)
 
 	if args.ep_train_freq:
@@ -342,11 +341,9 @@ def main(args):
 		target_entropy="auto" if args.target_ent == -1 else args.target_ent,    # Automatic target entropy
 		use_sde=False,
 		sde_sample_freq=-1,
-		tensorboard_log=f"/global/scratch/users/r112358/logs/sac_libero/",
+		tensorboard_log=f"/home/raymond112514/dsrl/logs/sac_libero/",
 		verbose=1,
 		policy_kwargs=policy_kwargs,
-		actor_gradient_steps=args.actor_gradient_steps,
-		replay_buffer_kwargs=replay_buffer_kwargs,
 	)
 
 	# Set up checkpoint callback to save models periodically
@@ -362,10 +359,10 @@ def main(args):
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, 
 		cfg=cfg, 
 		num_env=num_env_eval, 
-		noise_state=args.noise_state, 
-		standard_actions=args.standard_actions, 
+		noise_state=False, 
+		standard_actions=False, 
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
+		action_mode="standard",
 		action_horizon=args.action_horizon,
 		action_play_horizon=args.action_horizon,
 		task=task,
@@ -377,10 +374,10 @@ def main(args):
 	plot_env = DiffusionPolicyEnvWrapper(plot_env,
 		cfg=cfg,
 		num_env=1,
-		noise_state=args.noise_state,
-		standard_actions=args.standard_actions,
+		noise_state=False,
+		standard_actions=False,
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
+		action_mode="standard",
 		action_horizon=args.action_horizon,
 		action_play_horizon=args.action_horizon,
 		task=task,
@@ -417,8 +414,6 @@ def parse_args():
 	parser = argparse.ArgumentParser(description="Diffusion Noise Action Training")
 	parser.add_argument("--name", type=str, default="", help="Name of the run")
 	parser.add_argument("--use_wandb", action="store_true", help="Use wandb for logging")
-	parser.add_argument("--standard_actions", action="store_true", help="If true, just runs normal RL (not RL through the diffusion policy)")
-	parser.add_argument("--noise_state", action="store_true", help="If true, also gives the noise-space policy some random gaussian noise as input, so it can randomize its behavior")
 	parser.add_argument("--task_id", type=int, default=0, help="Libero task index (the results I was showing are on task 67)")
 	parser.add_argument("--num_env", type=int, default=1, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
 	parser.add_argument("--lr", type=float, default=3e-4)
@@ -435,24 +430,13 @@ def parse_args():
 	parser.add_argument("--ent_coef", type=float, default=-1)
 	parser.add_argument("--target_ent", type=float, default=0)
 	parser.add_argument("--init_rollouts", type=int, default=20, help="Number of rollouts of standard diffusion policy to collect for replay buffer before training starts")
-	parser.add_argument("--init_train_steps", type=int, default=0, help="Number of training steps to take on the initial rollouts before full training starts")
-	parser.add_argument("--actor_gradient_steps", type=int, default=-1, help="If > 0, at every update, this many gradient steps will be taken on the actor (otherwise takes utd many)")
-	parser.add_argument("--offline_mix_ratio", type=float, default=-1, help="If > 0, this ratio of each batch will be sampled from the initial rollout data")
 	parser.add_argument("--n_critics", type=int, default=2, help="Number of critic Q networks")
-	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
 	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
-	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
 	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
-	parser.add_argument("--agent_path", type=str, default="/global/scratch/users/r112358/libero90-seed1/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
-	parser.add_argument("--save_traj", action="store_true")
+	parser.add_argument("--agent_path", type=str, default="/home/raymond112514/DSRL/checkpoints/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	args = parser.parse_args()
 	return args
 
 if __name__ == "__main__":
 	args = parse_args()
 	main(args)
-
-
-'''
-python train_libero.py --use_wandb --task_id 13 --use_layer_norm 1 --init_rollout 20 --action_horizon 4 --seed 100 --agent_path 
-'''

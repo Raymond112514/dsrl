@@ -268,7 +268,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		save_dict = torch.load(path + '/model.ckpt', map_location=f'cuda:{self.device}')
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
-		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		with open('/home/raymond112514/DSRL/libero_commands_bert_embeddings.pkl', 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
 		task = all_embeddings[self.task.language.encode('utf-8')]
