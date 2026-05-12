@@ -49,7 +49,7 @@ from buffer import *
 def print_green(text):
     print(f'\033[92m{text}\033[0m')
 
-def collect_rollouts(env, num_rollouts, max_steps, q_func=None, n_actions=8):
+def collect_rollouts(env, num_rollouts, max_steps, q_func=None, n_actions=32):
     success = []
     success_transitions = []
     failed_transitions = []
@@ -178,7 +178,6 @@ def main(args):
 
     state_dim = args.state_dim
     action_dim = args.action_dim
-    buffer_size = args.buffer_size
     max_timesteps = args.max_timesteps
     batch_size = args.batch_size
     eval_period = args.eval_period
@@ -207,7 +206,7 @@ def main(args):
         label = torch.from_numpy(label).to(cfg.device).float()
         loss = classifier.update(obs, action, label)
 
-    for step in range(max_timesteps):
+    for train_step in range(max_timesteps):
         
         # Collect 10 rollouts
         success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 1, MAX_STEPS, q_func=classifier)
@@ -227,19 +226,18 @@ def main(args):
             label_buffer.add(obs, action, 0)
 
         # Update classifier 8 times
-        for step in range(32):
+        for step in range(args.classifier_update_steps):
             obs, action, label = label_buffer.sample(batch_size)
             obs = torch.from_numpy(obs).to(cfg.device).float()
             action = torch.from_numpy(action).to(cfg.device).float()
             label = torch.from_numpy(label).to(cfg.device).float()
             loss = classifier.update(obs, action, label)
+            print(f"Loss: {loss}")
     
         # Evaluate
         success_rate, _, _, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=classifier)
         if args.use_wandb:
             wandb.log({"eval/success_rate": success_rate}, step=timestep)
-
-        
 
     if args.use_wandb:
         wandb.finish()
@@ -265,8 +263,9 @@ def parse_args():
     parser.add_argument("--max_timesteps", type=int, default=10000)
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--eval_period", type=int, default=100)
-    parser.add_argument("--classifier_timesteps", type=int, default=500)
-    parser.add_argument("--classifier_update_steps", type=int, default=32)
+    parser.add_argument("--classifier_timesteps", type=int, default=100)
+    parser.add_argument("--classifier_update_steps", type=int, default=16)
+    
     return parser.parse_args()
 
 if __name__ == "__main__":
