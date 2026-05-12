@@ -49,27 +49,25 @@ from buffer import *
 def print_green(text):
     print(f'\033[92m{text}\033[0m')
 
-def collect_rollouts(env, num_rollouts, max_steps, q_func=None, n_actions=32):
+def collect_rollouts(env, num_rollouts, max_steps):
     success = []
     success_transitions = []
     failed_transitions = []
     all_transitions = []
     for i in range(num_rollouts):
         print(f"Rollout {i}")
-        trajectory = [[] for _ in range(env.num_envs)]  
+        trajectory = [[] for _ in range(env.num_envs)]
         obs, info = env.reset()
         reward_total = None
         is_success = np.zeros(env.num_envs, dtype=bool)
         for _ in range(max_steps):
-            next_obs, reward, done, info, action_diffusion = env.step_rand(
-                q_func=q_func, n_actions=n_actions
-            )
-            action_diffusion = action_diffusion.reshape(-1, action_diffusion.shape[1] * action_diffusion.shape[2])
+            next_obs, reward, done, info, action_out = env.step_rand()
+            action_out = action_out.reshape(-1, action_out.shape[1] * action_out.shape[2])
             for k in range(env.num_envs):
                 if not is_success[k]:
                     transition = dict(
                         obs=obs[k],
-                        action=action_diffusion[k],
+                        action=action_out[k],
                         reward=reward[k] + 1,
                         next_obs=next_obs[k],
                         done=done[k],
@@ -90,14 +88,36 @@ def collect_rollouts(env, num_rollouts, max_steps, q_func=None, n_actions=32):
                 success_transitions.extend(trajectory[k])
             else:
                 failed_transitions.extend(trajectory[k])
-
         success.append(np.mean(success_flag))
     return (
-        np.mean(success), 
-        success_transitions, 
-        failed_transitions, 
-        all_transitions
+        np.mean(success),
+        success_transitions,
+        failed_transitions,
+        all_transitions,
     )
+
+def evaluate_with_classifier(env, classifier, num_rollouts, max_steps, num_actions_per_step=128):
+    success = []
+    for i in range(num_rollouts):
+        print(f"Eval rollout {i}")
+        obs, info = env.reset()
+        reward_total = None
+        is_success = np.zeros(env.num_envs, dtype=bool)
+        for _ in range(max_steps):
+            next_obs, reward, done, info, _ = env.step_rand_bon_sampling(
+                classifier, num_actions_per_step=num_actions_per_step
+            )
+            is_success = is_success | (reward == 0)
+            obs = next_obs
+            if reward_total is None:
+                reward_total = reward
+            else:
+                reward_total += reward
+            if all(is_success):
+                break
+        success_flag = reward_total > -max_steps
+        success.append(np.mean(success_flag))
+    return np.mean(success)
 
 def main(args):
     random.seed(args.seed)
@@ -159,20 +179,20 @@ def main(args):
         action_mode=args.action_mode,
         action_horizon=args.action_horizon,
         task=task,
-        agent_path="/global/scratch/users/r112358/libero90-seed1/libero90-kitchen1-3_25traj_base_act4_iter50k"
+        agent_path=args.agent_path
     )
     env.seed(args.seed + 1)
     print_green("loaded env")
     
     MAX_STEPS = 75
-    num_initial_rollouts = 2
-    num_eval_rollouts = 10
-
-    success_rate, _, _, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=None)
+    num_initial_rollouts = args.num_initial_rollouts
+    num_eval_rollouts = args.num_eval_rollouts
+    
+    success_rate, _, _, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS)
     if args.use_wandb:
         wandb.log({'eval/base_success_rate': success_rate}, step=0)
 
-    success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, num_initial_rollouts, MAX_STEPS, q_func=None)
+    success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, num_initial_rollouts, MAX_STEPS)
     if args.use_wandb:
         wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
 
@@ -208,8 +228,8 @@ def main(args):
 
     for train_step in range(max_timesteps):
         
-        # Collect 10 rollouts
-        success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 1, MAX_STEPS, q_func=classifier)
+        # Collect rollouts with pure random policy for new training data
+        success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 1, MAX_STEPS)
         timestep += len(transitions)
 
         # Add data into classifier buffer
@@ -225,17 +245,20 @@ def main(args):
             action = action.reshape(-1)
             label_buffer.add(obs, action, 0)
 
-        # Update classifier 8 times
+        # Update classifier
         for step in range(args.classifier_update_steps):
             obs, action, label = label_buffer.sample(batch_size)
             obs = torch.from_numpy(obs).to(cfg.device).float()
             action = torch.from_numpy(action).to(cfg.device).float()
             label = torch.from_numpy(label).to(cfg.device).float()
             loss = classifier.update(obs, action, label)
-            print(f"Loss: {loss}")
-    
-        # Evaluate
-        success_rate, _, _, _ = collect_rollouts(env, num_eval_rollouts, MAX_STEPS, q_func=classifier)
+            
+        # Save classifer weights
+        classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{step}.pth")
+        torch.save(classifier.state_dict(), classifier_path)
+
+        # Evaluate using BoN sampling with the trained classifier
+        success_rate = evaluate_with_classifier(env, classifier, num_eval_rollouts, MAX_STEPS, num_actions_per_step=args.num_actions_per_step)
         if args.use_wandb:
             wandb.log({"eval/success_rate": success_rate}, step=timestep)
 
@@ -252,6 +275,7 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--task_id", type=int, default=67)
 
+    parser.add_argument("--agent_path", type=str, default="/global/scratch/users/r112358/libero90-seed1/libero90-kitchen1-3_25traj_base_act4_iter50k")
     parser.add_argument("--noise_state", action="store_true")
     parser.add_argument("--standard_actions", action="store_true")
     parser.add_argument("--action_magnitude", type=int, default=2)
@@ -263,9 +287,14 @@ def parse_args():
     parser.add_argument("--max_timesteps", type=int, default=10000)
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--eval_period", type=int, default=100)
-    parser.add_argument("--classifier_timesteps", type=int, default=100)
-    parser.add_argument("--classifier_update_steps", type=int, default=16)
+    parser.add_argument("--classifier_timesteps", type=int, default=500)
+    parser.add_argument("--classifier_update_steps", type=int, default=32)
     
+    parser.add_argument("--num_initial_rollouts", type=int, default=2)
+    parser.add_argument("--num_eval_rollouts", type=int, default=10)
+    parser.add_argument("--num_actions_per_step", type=int, default=128)
+    
+    parser.add_argument("--classifier_save_path", type=str, default="/global/scratch/users/r112358/classifier_filter_weights")
     return parser.parse_args()
 
 if __name__ == "__main__":

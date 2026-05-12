@@ -371,6 +371,56 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			info[i]['proprio'] = proprio[i]
 		return obs_out.detach().cpu().numpy(), reward, done, info, action_out
             
+	def step_rand_bon_sampling(self, classifier, num_actions_per_step=128):
+		K = num_actions_per_step
+		n = K * self.num_env
+
+		# Sample K noise candidates per environment: (K, num_env, policy_ac_chunk, 7)
+		candidate_noise = torch.randn(K, self.num_env, self.policy_ac_chunk, 7, device=self.device)
+
+		# Score each candidate using self.obs (1024-dim latent) as observation
+		obs_rep   = self.obs.unsqueeze(0).expand(K, -1, -1)   
+		obs_flat  = obs_rep.reshape(n, -1)                   
+		acts_flat = candidate_noise.reshape(n, -1)       
+
+		classifier.eval()
+		with torch.no_grad():
+			scores = classifier.rewards(obs_flat, acts_flat)  
+
+		# Pick best noise action per environment
+		scores    = scores.reshape(K, self.num_env)
+		best_idx  = scores.argmax(dim=0)                   
+		best_noise = candidate_noise[best_idx, torch.arange(self.num_env, device=self.device)]
+
+		# Diffuse only the winning noise action per environment
+		denoised = self.agent.diffuse_noise(
+			best_noise, None, self.proprio, imfeat=self.im_tokens, task=self.task_embed
+		).detach()
+
+		action_out       = best_noise.cpu().numpy()
+		action_diffusion = denoised.cpu().numpy()
+
+		if self.action_mode == 'standard':
+			if self.action_horizon == 1:
+				action_diffusion = action_diffusion[:, 0]
+				action_out       = action_out[:, 0:1]
+		elif self.action_mode == 'repeat':
+			action_diffusion = action_diffusion[:, :max(1, self.action_horizon)]
+			action_out       = action_out[:, :max(1, self.action_horizon)]
+
+		self.venv.step_async(action_diffusion)
+		obs, reward, done, info = self.venv.step_wait()
+		obs, im_tokens, imgs, proprio = self.process_obs(obs)
+		self.im_tokens = im_tokens
+		reward = reward - 1
+		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
+		self.count += 1
+		for i in range(len(info)):
+			info[i]['im_tokens'] = im_tokens[i]
+			info[i]['imgs'] = {'cam0': imgs['cam0'][i][None, ...], 'cam1': imgs['cam1'][i][None, ...]}
+			info[i]['proprio'] = proprio[i]
+		return self.obs.detach().cpu().numpy(), reward, done, info, action_out
+
 	def sample_actions(self, imgs, proprio, im_tokens, q_func=None):
 		if q_func is not None:
 			action_diffusion, _ = self.agent.get_actions_with_filter(imgs=imgs, obs=proprio, imfeat=im_tokens, task=self.task_embed, q_func=q_func, n_samples_per_action=8)
