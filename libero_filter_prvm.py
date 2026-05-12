@@ -254,8 +254,9 @@ def main(args):
             loss = classifier.update(obs, action, label)
             
         # Save classifer weights
-        classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{step}.pth")
-        torch.save(classifier.state_dict(), classifier_path)
+        if step % args.classifier_save_period == 0:
+            classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{step}.pth")
+            torch.save(classifier.state_dict(), classifier_path)
 
         # Evaluate using BoN sampling with the trained classifier
         success_rate = evaluate_with_classifier(env, classifier, num_eval_rollouts, MAX_STEPS, num_actions_per_step=args.num_actions_per_step)
@@ -290,9 +291,10 @@ def parse_args():
     parser.add_argument("--classifier_timesteps", type=int, default=500)
     parser.add_argument("--classifier_update_steps", type=int, default=32)
     
-    parser.add_argument("--num_initial_rollouts", type=int, default=2)
+    parser.add_argument("--num_initial_rollouts", type=int, default=20)
     parser.add_argument("--num_eval_rollouts", type=int, default=10)
     parser.add_argument("--num_actions_per_step", type=int, default=128)
+    parser.add_argument("--classifier_save_period", type=int, default=10)
     
     parser.add_argument("--classifier_save_path", type=str, default="/global/scratch/users/r112358/classifier_filter_weights")
     return parser.parse_args()
