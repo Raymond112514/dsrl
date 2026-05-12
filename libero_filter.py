@@ -205,7 +205,6 @@ def main(args):
     
     classifier = Classifier(state_dim, action_dim).to(cfg.device)
     label_buffer = LabelBuffer()
-    timestep = 0
     
     for data in success_transitions:
         obs = data['obs']
@@ -227,23 +226,6 @@ def main(args):
         loss = classifier.update(obs, action, label)
 
     for train_step in range(max_timesteps):
-        
-        # Collect rollouts with pure random policy for new training data
-        success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 1, MAX_STEPS)
-        timestep += len(transitions)
-
-        # Add data into classifier buffer
-        for data in success_transitions:
-            obs = data['obs']
-            action = data['action']
-            action = action.reshape(-1)
-            label_buffer.add(obs, action, 1)
-
-        for data in failed_transitions:
-            obs = data['obs']
-            action = data['action']
-            action = action.reshape(-1)
-            label_buffer.add(obs, action, 0)
 
         # Update classifier
         for step in range(args.classifier_update_steps):
@@ -253,10 +235,14 @@ def main(args):
             label = torch.from_numpy(label).to(cfg.device).float()
             loss = classifier.update(obs, action, label)
 
+        # Save classifier weights
+        classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{train_step}.pth")
+        torch.save(classifier.state_dict(), classifier_path)
+
         # Evaluate using BoN sampling with the trained classifier
         success_rate = evaluate_with_classifier(env, classifier, num_eval_rollouts, MAX_STEPS, num_actions_per_step=args.num_actions_per_step)
         if args.use_wandb:
-            wandb.log({"eval/success_rate": success_rate}, step=timestep)
+            wandb.log({"eval/success_rate": success_rate}, step=train_step)
 
     if args.use_wandb:
         wandb.finish()
@@ -284,7 +270,7 @@ def parse_args():
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--eval_period", type=int, default=100)
     parser.add_argument("--classifier_timesteps", type=int, default=500)
-    parser.add_argument("--classifier_update_steps", type=int, default=32)
+    parser.add_argument("--classifier_update_steps", type=int, default=100)
     
     parser.add_argument("--num_initial_rollouts", type=int, default=20)
     parser.add_argument("--num_eval_rollouts", type=int, default=10)
