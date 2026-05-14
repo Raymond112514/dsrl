@@ -203,8 +203,8 @@ def main(args):
     eval_period = args.eval_period
     classifier_timesteps = args.classifier_timesteps
     
-    classifier = Classifier(state_dim, action_dim).to(cfg.device)
-    label_buffer = LabelBuffer()
+    classifier = Classifier(state_dim, 7*args.action_horizon).to(cfg.device)
+    label_buffer = LabelBuffer(obs_dim=state_dim, act_dim=7*args.action_horizon, action_horizon=args.action_horizon)
     
     for data in success_transitions:
         obs = data['obs']
@@ -234,10 +234,6 @@ def main(args):
             action = torch.from_numpy(action).to(cfg.device).float()
             label = torch.from_numpy(label).to(cfg.device).float()
             loss = classifier.update(obs, action, label)
-
-        # Save classifier weights
-        classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{train_step}.pth")
-        torch.save(classifier.state_dict(), classifier_path)
 
         # Evaluate using BoN sampling with the trained classifier
         success_rate = evaluate_with_classifier(env, classifier, num_eval_rollouts, MAX_STEPS, num_actions_per_step=args.num_actions_per_step)

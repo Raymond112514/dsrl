@@ -119,6 +119,59 @@ def evaluate_with_classifier(env, classifier, num_rollouts, max_steps, num_actio
         success.append(np.mean(success_flag))
     return np.mean(success)
 
+@torch.no_grad()
+def eval_on_transitions(classifier, success_transitions, failed_transitions, cfg):
+    classifier.eval()
+
+    obs_list, action_list, label_list = [], [], []
+
+    for data in success_transitions:
+        obs_list.append(data["obs"])
+        action_list.append(data["action"].reshape(-1))
+        label_list.append(1)
+
+    for data in failed_transitions:
+        obs_list.append(data["obs"])
+        action_list.append(data["action"].reshape(-1))
+        label_list.append(0)
+
+    if len(label_list) == 0:
+        classifier.train()
+        return {}
+
+    obs = torch.from_numpy(np.stack(obs_list)).to(cfg.device).float()
+    action = torch.from_numpy(np.stack(action_list)).to(cfg.device).float()
+    label = torch.tensor(label_list, device=cfg.device).float()
+
+    logits = classifier(obs, action).reshape(-1)
+    probs = torch.sigmoid(logits)
+    pred = (probs > 0.5).float()
+
+    tp = ((pred == 1) & (label == 1)).sum().item()
+    fp = ((pred == 1) & (label == 0)).sum().item()
+    tn = ((pred == 0) & (label == 0)).sum().item()
+    fn = ((pred == 0) & (label == 1)).sum().item()
+
+    metrics = {
+        "acc": (pred == label).float().mean().item(),
+        "success_acc": (pred[label == 1] == 1).float().mean().item() if (label == 1).any() else None,
+        "failure_acc": (pred[label == 0] == 0).float().mean().item() if (label == 0).any() else None,
+        "precision": tp / max(tp + fp, 1),
+        "recall": tp / max(tp + fn, 1),
+        "f1": 2 * tp / max(2 * tp + fp + fn, 1),
+        "mean_success_prob": probs[label == 1].mean().item() if (label == 1).any() else None,
+        "mean_failure_prob": probs[label == 0].mean().item() if (label == 0).any() else None,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "num_success": int((label == 1).sum().item()),
+        "num_failure": int((label == 0).sum().item()),
+    }
+
+    classifier.train()
+    return metrics
+
 def main(args):
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -197,14 +250,14 @@ def main(args):
         wandb.log({'eval/rollout_success_rate': success_rate}, step=0)
 
     state_dim = args.state_dim
-    action_dim = args.action_dim
+    action_dim = 7 * args.action_horizon
     max_timesteps = args.max_timesteps
     batch_size = args.batch_size
     eval_period = args.eval_period
     classifier_timesteps = args.classifier_timesteps
     
     classifier = Classifier(state_dim, action_dim).to(cfg.device)
-    label_buffer = LabelBuffer()
+    label_buffer = LabelBuffer(obs_dim=state_dim, act_dim=action_dim, action_horizon=args.action_horizon)
     timestep = 0
     
     for data in success_transitions:
@@ -232,6 +285,9 @@ def main(args):
         success_rate, success_transitions, failed_transitions, transitions = collect_rollouts(env, 1, MAX_STEPS)
         timestep += len(transitions)
 
+        eval_info = eval_on_transitions(classifier, success_transitions, failed_transitions, cfg)
+        wandb.log(eval_info, step=timestep)
+
         # Add data into classifier buffer
         for data in success_transitions:
             obs = data['obs']
@@ -254,9 +310,9 @@ def main(args):
             loss = classifier.update(obs, action, label)
             
         # Save classifer weights
-        if step % args.classifier_save_period == 0:
-            classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{step}.pth")
-            torch.save(classifier.state_dict(), classifier_path)
+        #if train_step % args.classifier_save_period == 0:
+        #    classifier_path = os.path.join(args.classifier_save_path, f"task{args.task_id}_classifier_{step}.pth")
+        #    torch.save(classifier.state_dict(), classifier_path)
 
         # Evaluate using BoN sampling with the trained classifier
         success_rate = evaluate_with_classifier(env, classifier, num_eval_rollouts, MAX_STEPS, num_actions_per_step=args.num_actions_per_step)
@@ -271,7 +327,7 @@ def parse_args():
     parser.add_argument("--name", type=str, default="libero_guidance")
     parser.add_argument("--use_wandb", action="store_true")
     parser.add_argument("--wandb_project", type=str, default="libero-prvm-filter")
-    parser.add_argument("--wandb_group", type=str, default="guidance-eval")
+    parser.add_argument("--wandb_group", type=str, default="final-run")
 
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--task_id", type=int, default=67)
@@ -293,7 +349,7 @@ def parse_args():
     
     parser.add_argument("--num_initial_rollouts", type=int, default=20)
     parser.add_argument("--num_eval_rollouts", type=int, default=10)
-    parser.add_argument("--num_actions_per_step", type=int, default=128)
+    parser.add_argument("--num_actions_per_step", type=int, default=64)
     parser.add_argument("--classifier_save_period", type=int, default=10)
     
     parser.add_argument("--classifier_save_path", type=str, default="/global/scratch/users/r112358/classifier_filter_weights")
