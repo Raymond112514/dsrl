@@ -388,7 +388,8 @@ def main(args):
 		classifier=classifier,
 		label_buffer=label_buffer,
 		reward_type="classifier", 
-		scale=args.reward_scale
+		scale=args.reward_scale,
+		train_policy_only=args.train_policy_only,
 	)
 
 	# Set up checkpoint callback to save models periodically
@@ -511,6 +512,7 @@ def parse_args():
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	parser.add_argument("--reward_scale", type=float, default=0.05)
 	parser.add_argument("--classifier_type", type=str, default="default")
+	parser.add_argument("--train_policy_only", action="store_true", default=True, help="Skip critic training; policy directly optimizes the classifier reward")
 	args = parser.parse_args()
 	return args
 

@@ -233,16 +233,16 @@ class SAC(OffPolicyAlgorithm):
                 actor_loss = self.update_policy(replay_data.observations)
                 actor_losses.append(actor_loss)
 
-            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
-                classifier_loss = self.update_classifier()
-                classifier_losses.append(classifier_loss)
+                if self.classifier is not None and self.label_buffer is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+                    classifier_loss = self.train_classifier(batch_size=128)
+                    classifier_losses.append(classifier_loss)
 
             self._n_updates += gradient_steps
             self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
             self.logger.record("train/ent_coef", 0)
             self.logger.record("train/actor_loss", np.mean(actor_losses))
             self.logger.record("train/critic_loss", 0)
-            self.logger.record("train/classifier_loss", np.mean(classifier_losses))
+            self.logger.record("train/classifier_loss", np.mean(classifier_losses) if classifier_losses else 0.0)
             return
 
         self.policy.set_training_mode(True)
