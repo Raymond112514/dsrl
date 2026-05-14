@@ -319,14 +319,10 @@ def main(args):
 	env = DiffusionPolicyEnvWrapper(env, 
 		cfg=cfg, 
 		num_env=num_env, 
-		noise_state=args.noise_state, 
-		standard_actions=args.standard_actions, 
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		action_play_horizon=args.action_horizon,
 		task=task,
-		agent_path=args.agent_path
+		diffusion_policy_path=args.agent_path
 	)
 	env.seed(args.seed+1)
 
@@ -404,14 +400,10 @@ def main(args):
 	eval_env = DiffusionPolicyEnvWrapper(eval_env, 
 		cfg=cfg, 
 		num_env=num_env_eval, 
-		noise_state=args.noise_state, 
-		standard_actions=args.standard_actions, 
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		action_play_horizon=args.action_horizon,
 		task=task,
-		agent_path=args.agent_path
+		diffusion_policy_path=args.agent_path
 	)
 	eval_env.seed(args.seed+10)
 
@@ -419,14 +411,10 @@ def main(args):
 	plot_env = DiffusionPolicyEnvWrapper(plot_env,
 		cfg=cfg,
 		num_env=1,
-		noise_state=args.noise_state,
-		standard_actions=args.standard_actions,
 		action_mag=args.action_magnitude,
-		action_mode=args.action_mode,
 		action_horizon=args.action_horizon,
-		action_play_horizon=args.action_horizon,
 		task=task,
-		agent_path=args.agent_path
+		diffusion_policy_path=args.agent_path
 	)
 	plot_env.seed(args.seed+20)
 
@@ -480,12 +468,17 @@ def main(args):
 
 def parse_args():
 	parser = argparse.ArgumentParser(description="Diffusion Noise Action Training")
+ 
+	# Wandb arguments
 	parser.add_argument("--name", type=str, default="", help="Name of the run")
 	parser.add_argument("--use_wandb", action="store_true", help="Use wandb for logging")
-	parser.add_argument("--standard_actions", action="store_true", help="If true, just runs normal RL (not RL through the diffusion policy)")
-	parser.add_argument("--noise_state", action="store_true", help="If true, also gives the noise-space policy some random gaussian noise as input, so it can randomize its behavior")
+ 
+	# LIBERO wrapper arguments
+	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
+	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
 	parser.add_argument("--task_id", type=int, default=0, help="Libero task index (the results I was showing are on task 67)")
 	parser.add_argument("--num_env", type=int, default=1, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
+
 	parser.add_argument("--lr", type=float, default=3e-4)
 	parser.add_argument("--seed", type=int, default=42)
 	parser.add_argument("--batch_size", type=int, default=256)
@@ -494,7 +487,7 @@ def parse_args():
 	parser.add_argument("--ep_train_freq", action="store_true", help="If true, train_freq is in episodes instead of environment steps")
 	parser.add_argument("--utd", type=int, default=20, help="Number of gradient steps to take at each update")
 	parser.add_argument("--activation", type=str, default='tanh', help="Activation function for policy network")
-	parser.add_argument("--use_layer_norm", type=int, default=1, help="Number of layer norm modules to add to the policy network (typically just set to 1 if you want layernorm, -1 for no layer norm)")
+	parser.add_argument("--use_layer_norm", type=int, default=1, help="Number of layer norm modules to add to the policy network (Set to 1 if you want layernorm, -1 for no layer norm)")
 	parser.add_argument("--net_arch", type=int, nargs='+', default=[1024, 1024, 1024])
 	parser.add_argument("--discount", type=float, default=0.99)
 	parser.add_argument("--ent_coef", type=float, default=-1)
@@ -505,9 +498,6 @@ def parse_args():
 	parser.add_argument("--offline_mix_ratio", type=float, default=-1, help="If > 0, this ratio of each batch will be sampled from the initial rollout data")
 	parser.add_argument("--n_critics", type=int, default=2, help="Number of critic Q networks")
 	parser.add_argument("--standard_gauss_init", action="store_true", help="If true, noise policy will initialize so that it produces a standard gaussian distribution")
-	parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
-	parser.add_argument("--action_mode", type=str, default="standard", help="Supported types are: standard, repeat, interpolate")
-	parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
 	parser.add_argument("--agent_path", type=str, default="/global/home/users/r112358/dsrl/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
 	parser.add_argument("--reward_scale", type=float, default=0.05)
 	parser.add_argument("--classifier_type", type=str, default="default")

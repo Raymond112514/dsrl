@@ -3,6 +3,66 @@ import numpy as np
 import cv2
 from matplotlib import cm
 
+def project_world_points_to_pixels(points_world, env, camera_name='agentview', image_size=(128, 128), K=None, T_world_cam=None):
+	points_world = np.asarray(points_world, dtype=np.float32)
+	sim = env.sim
+	H, W = int(image_size[0]), int(image_size[1])
+
+	# Resolve camera id
+	def _camera_id(sim_obj, name):
+		try:
+			return sim_obj.model.camera_name2id(name)
+		except Exception:
+			try:
+				import mujoco
+				return mujoco.mj_name2id(sim_obj.model, mujoco.mjtObj.mjOBJ_CAMERA, name)
+			except Exception as e:
+				raise RuntimeError(f"Failed to resolve camera id for '{name}': {e}")
+
+	cid = _camera_id(sim, camera_name)
+
+	# Build intrinsics if not provided (MuJoCo camera looks along -Z; fx/fy from fovy)
+	if K is None:
+		fovy_rad = float(sim.model.cam_fovy[cid]) * np.pi / 180.0
+		fy = 0.5 * H / np.tan(0.5 * fovy_rad)
+		fx = fy  # square pixels and symmetric fov assumption
+		cx = 0.5 * W
+		cy = 0.5 * H
+		K = np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], dtype=np.float32)
+
+	# Build world-to-camera extrinsics if not provided
+	if T_world_cam is None:
+		cam_pos_world = np.array(sim.data.cam_xpos[cid], dtype=np.float32)
+		cam_xmat = np.array(sim.data.cam_xmat[cid], dtype=np.float32).reshape(3, 3)
+		R_c2w = cam_xmat
+		R_w2c = R_c2w.T
+		t_w2c = -R_w2c @ cam_pos_world
+		T_world_cam = np.eye(4, dtype=np.float32)
+		T_world_cam[:3, :3] = R_w2c
+		T_world_cam[:3, 3] = t_w2c
+
+	# Homogeneous transform to camera frame
+	N = points_world.shape[0]
+	points_h = np.concatenate([points_world, np.ones((N, 1), dtype=np.float32)], axis=1)
+	points_cam = (T_world_cam @ points_h.T).T[:, :3]
+
+	# MuJoCo uses -Z as the viewing direction; use -Z for perspective divide
+	z = points_cam[:, 2]
+	denom = -z
+	valid = np.abs(denom) > 1e-8
+	x_norm = np.empty_like(denom)
+	y_norm = np.empty_like(denom)
+	x_norm[:] = np.nan
+	y_norm[:] = np.nan
+	x_norm[valid] = points_cam[valid, 0] / denom[valid]
+	y_norm[valid] = points_cam[valid, 1] / denom[valid]
+
+	u = K[0, 0] * x_norm + K[0, 2]
+	# Flip sign on y to account for image coordinates increasing downward
+	v = -K[1, 1] * y_norm + K[1, 2]
+	pixels = np.stack([u, v], axis=1).astype(np.float32)
+	return pixels
+
 def plot_frame_with_ee_pose(frame, ee_pose_pixel_coords, save_path=None, cmap_name="magma"):
     frame_rgb = np.flipud(frame.copy())
     frame_rgb = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
