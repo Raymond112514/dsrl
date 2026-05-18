@@ -142,12 +142,15 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 		# Load diffusion policy and task embedding
 		self.load_diffusion_policy()
-  
+
+	def _imfeat_to_numpy(self, imfeat):
+		return imfeat.detach().cpu().numpy().astype(np.float32)
+
 	def reset(self):
 		obs = self.env.reset()
-		obs, self.im_tokens = self.process_obs(obs)
-		return obs
-	
+		imfeat, self.im_tokens = self.process_obs(obs)
+		return self._imfeat_to_numpy(imfeat)
+
 	def step_async(self, actions):
 		actions = torch.tensor(actions, device=self.device, dtype=torch.float32)
 		if actions.dim() == 1:
@@ -162,7 +165,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 	def step_wait(self):
 		obs, rewards, dones, infos = self.venv.step_wait()
-		obs, self.im_tokens = self.process_obs(obs)
+		imfeat, self.im_tokens = self.process_obs(obs)
 		rewards = rewards - np.ones_like(rewards)
 		for i in range(len(infos)):
 			if 'terminal_observation' in infos[i].keys():
@@ -170,7 +173,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 				# which would corrupt the proprio already set for the new episode after auto-reset.
 				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None], update_state=False)
 				infos[i]['terminal_observation'] = term_obs.flatten().detach().cpu().numpy()
-		return obs, rewards, dones, infos
+		return self._imfeat_to_numpy(imfeat), rewards, dones, infos
 
 	def step_rand(self):
 		action = torch.randn(self.num_env, self.action_horizon, 7).to(device=self.device)
@@ -180,10 +183,10 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			action_diffusion = action_diffusion[:, 0]
 		self.venv.step_async(action_diffusion)
 		obs, reward, done, info = self.venv.step_wait()
-		obs, self.im_tokens = self.process_obs(obs)
-		return obs, reward - 1, done, info, action_out
+		imfeat, self.im_tokens = self.process_obs(obs)
+		return self._imfeat_to_numpy(imfeat), reward - 1, done, info, action_out
 	
-	# Unflattens the observation 
+	# Unflattens the observation and returns the image features and the proprio state
 	def process_obs(self, obs, update_state=True):
 		new_obs = {}
 		new_obs['agentview_image'] = obs[:,:128*128*3].reshape(-1, 128, 128, 3).astype('uint8')
