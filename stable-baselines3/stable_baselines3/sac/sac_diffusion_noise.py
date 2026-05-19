@@ -169,7 +169,15 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.diffusion_act_dim = diffusion_act_dim[1]
 		self.diffusion_critic_grad_steps = diffusion_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
-
+  
+		#Initialize reward model
+		self.reward_model = RewardModel(device=self.device)
+		self.preference_model = PreferenceModel(task_description="pick up the mushroom and place it on the green cloth",
+                                          success_definition="the mushroom is at least half on the cloth, and the robot arm has released the mushroom")
+		self.preference_buffer = PreferenceBuffer(max_size=100000, shape=(256, 256, 3), dtype=np.float32)
+		self.dataset_iterator = itertools.cycle(self.preference_buffer)
+		self.num_calls = 0
+  
 		if _init_setup_model:
 			self._setup_model()
 
@@ -222,7 +230,7 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.critic = self.policy.critic
 		self.critic_target = self.policy.critic_target
 
-	def train(self, gradient_steps: int, batch_size: int = 64) -> None:
+	def train(self, batch_size: int, gradient_steps: int) -> None:
 		# Switch to train mode (this affects batch norm / dropout)
 		self.policy.set_training_mode(True)
 		self.critic_noise.set_training_mode(True)
@@ -290,6 +298,14 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 					next_q_values = th.mean(next_q_values, dim=1, keepdim=True)
 				# add entropy term
 				next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
+    
+				# rewards_int, _ = self.reward_model.get_rewards(replay_data.observations, batch_size=32)
+				# rewards_int = th.from_numpy(rewards_int).unsqueeze(-1).to(self.device).float()
+				# shaped_rewards = rewards_int + 5 * replay_data.rewards
+				# shaped_rewards = shaped_rewards.reshape(-1, 1)
+    
+				# print_green(shaped_rewards.shape, next_q_values.shape)
+    
 				# td error + entropy term
 				target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
@@ -339,7 +355,19 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			self.critic_noise.optimizer.zero_grad()
 			critic_distill_loss.backward()
 			self.critic_noise.optimizer.step()
-
+   
+		# # Generate Preference Data
+		# if self.num_timesteps % 100 == 0 and self.num_calls < 15000:
+		# 		self.sample_preference_data(num_samples=20)
+    
+		# # Update Reward Model
+		# if self.num_timesteps % 1000 == 0 and len(self.preference_buffer) >= 300:
+		# 		self.update_reward_model()
+		# 		print_green("Updated reward model!")
+    
+		# if self.num_timesteps % 2000 == 0 and self.use_reward_model:
+		# 	self.reward_model.save(f"/home/raymond/dsrl/preference/weights/mushroom_reward_model.pth")
+        
 		self.critic_noise.set_training_mode(False)
 		self._n_updates += gradient_steps
 
@@ -350,8 +378,19 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 		self.logger.record("train/noise_critic_loss", np.mean(noise_critic_losses))
 		if len(ent_coef_losses) > 0:
 			self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
-
-
+   
+	def update_reward_model(self):
+		for _ in range(4):
+			segment0, segment1, preference = next(self.dataset_iterator)
+			self.reward_model.update_all_heads(segment0, segment1, preference)
+    
+	def sample_preference_data(self, num_samples, sample_batch_size=256):
+		replay_data = self.replay_buffer.sample(batch_size=sample_batch_size, env=self._vec_normalize_env) 
+		obs = replay_data.images.detach().cpu().numpy()
+		for preference in self.preference_model.sample_preference(obs, num_samples=num_samples):
+				self.preference_buffer.add(preference['frame1'], preference['frame2'], preference['result'])
+		self.num_calls += num_samples
+    
 	def update_noise_critic(self, replay_data):
 		with th.no_grad():
 			noise_actions = th.randn(replay_data.actions.shape[0], self.diffusion_act_chunk, self.diffusion_act_dim).to(self.device)
@@ -399,7 +438,6 @@ class SACDiffusionNoise(OffPolicyAlgorithm):
 			state_dicts.append("ent_coef_optimizer")
 		else:
 			saved_pytorch_variables = ["ent_coef_tensor"]
-		# import pdb; pdb.set_trace()
 		return state_dicts, saved_pytorch_variables
 	
 	def _sample_action(

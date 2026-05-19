@@ -76,12 +76,26 @@ def test_vec_transpose_skip(tmp_path, model_class):
     env = DummyVecEnv([lambda: env])
     # Stack 5 frames so the observation is now (50, 40, 40) but the env is still channel first
     env = VecFrameStack(env, 5, channels_order="first")
-    obs_shape_before = env.reset().shape
+    reset_result = env.reset()
+    if isinstance(reset_result, tuple):
+        obs_shape_before = reset_result[0].shape
+    else:
+        obs_shape_before = reset_result.shape
     # The observation space should be different as the heuristic thinks it is channel last
-    assert not np.allclose(obs_shape_before, VecTransposeImage(env).reset().shape)
+    vec_transpose_reset = VecTransposeImage(env).reset()
+    if isinstance(vec_transpose_reset, tuple):
+        vec_transpose_shape = vec_transpose_reset[0].shape
+    else:
+        vec_transpose_shape = vec_transpose_reset.shape
+    assert not np.allclose(obs_shape_before, vec_transpose_shape)
     env = VecTransposeImage(env, skip=True)
     # The observation space should be the same as we skip the VecTransposeImage
-    assert np.allclose(obs_shape_before, env.reset().shape)
+    skip_reset = env.reset()
+    if isinstance(skip_reset, tuple):
+        skip_shape = skip_reset[0].shape
+    else:
+        skip_shape = skip_reset.shape
+    assert np.allclose(obs_shape_before, skip_shape)
 
     kwargs = dict(
         n_steps=64,
@@ -90,7 +104,11 @@ def test_vec_transpose_skip(tmp_path, model_class):
     )
     model = model_class("CnnPolicy", env, **kwargs).learn(250)
 
-    obs = env.reset()
+    reset_result = env.reset()
+    if isinstance(reset_result, tuple):
+        obs = reset_result[0]
+    else:
+        obs = reset_result
     action, _ = model.predict(obs, deterministic=True)
 
 

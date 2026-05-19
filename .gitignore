@@ -22,6 +22,8 @@ logs/
 wandb/
 dppo/log/
 dppo/checkpoints/
+widowx_logs/
+base_policy_checkpoint/
 
 # Setuptools distribution and build folders.
 /dist/
