@@ -119,12 +119,8 @@ class SAC(OffPolicyAlgorithm):
         actor_gradient_steps: int = -1,
         action_norm_regularization: float = 0.0,
         classifier=None,
-        label_buffer=None, 
-        gvl=None,
-        offset=0,
-        reward_type=None,
         update_classifier=True,
-        scale=0.01,
+        reward_scale: Optional[float] = None,
     ):
         super().__init__(
             policy,
@@ -152,9 +148,7 @@ class SAC(OffPolicyAlgorithm):
             optimize_memory_usage=optimize_memory_usage,
             supported_action_spaces=(spaces.Box,),
             support_multi_env=True,
-            label_buffer=label_buffer,
-            gvl=gvl,
-            reward_type=reward_type,
+            classifier=classifier,
         )
 
         self.target_entropy = target_entropy
@@ -166,11 +160,8 @@ class SAC(OffPolicyAlgorithm):
         self.ent_coef_optimizer: Optional[th.optim.Adam] = None
         self.actor_gradient_steps = actor_gradient_steps
         self.action_norm_regularization = action_norm_regularization
-        self.classifier = classifier
-        self.offset = offset
-        self.scale = scale
-        self.update_classifier=update_classifier
-        self.gvl = gvl
+        self.reward_scale = reward_scale
+        self.update_classifier = update_classifier
         if _init_setup_model:
             self._setup_model()
 
@@ -313,12 +304,13 @@ class SAC(OffPolicyAlgorithm):
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
         
             # Update classifier
-            if self.label_buffer is None:
+            buffer = self.classifier.buffer if self.classifier is not None else None
+            if buffer is None:
                 enough_sample = False
             else:
-                enough_sample = (self.reward_type == "sors" and len(self.label_buffer) > 16) or (self.reward_type != "sors" and len(self.label_buffer) > 256)
+                enough_sample = len(buffer) > 256
             if self.classifier is not None and self.update_classifier and enough_sample and gradient_step % 10 == 0:
-                loss = self.train_classifier(batch_size=128)
+                loss = self.classifier.train(batch_size, steps=1, device=self.device)
                 self.logger.record("train/classifier_loss", loss)
         self._n_updates += gradient_steps
 
@@ -349,13 +341,15 @@ class SAC(OffPolicyAlgorithm):
         
     def label_rewards(self, replay_data):
         if self.classifier is None:
-            return replay_data.rewards - self.offset
+            return replay_data.rewards
         else:
             obs = replay_data.observations
             actions = replay_data.actions
             rewards = self.classifier.rewards(obs, actions).unsqueeze(1)
-            shaped_rewards = self.scale * rewards + replay_data.rewards
-            print(f"Shaped rewards: {shaped_rewards}")
+            if self.reward_scale is None:
+                shaped_rewards = rewards + replay_data.rewards
+            else:
+                shaped_rewards = self.reward_scale * rewards + replay_data.rewards
             return shaped_rewards
 
     def _excluded_save_params(self) -> list[str]:
@@ -369,27 +363,3 @@ class SAC(OffPolicyAlgorithm):
         else:
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
-    
-    def train_classifier(self, batch_size: int = 256):
-        if self.reward_type in ["classifier", "gail"]:
-            obs, action, label = self.label_buffer.sample(batch_size)
-            obs = th.from_numpy(obs).to(self.device).float()
-            action = th.from_numpy(action).to(self.device).float()
-            label = th.from_numpy(label).to(self.device).float()
-            loss = self.classifier.update(obs, action, label)
-            return loss
-        elif self.reward_type in ["classifier",  "rnd_bonus"]:
-            loss = self.classifier.update(self.label_buffer, batch_size=batch_size, n_epochs=1)
-            return loss
-        elif self.reward_type in ["sors", "sars"]:
-            loss = self.classifier.update(self.label_buffer, batch_size=16, n_epochs=1)
-            return loss
-        else:
-            obs, action, reward, next_obs, done = self.label_buffer.sample(batch_size)
-            obs = th.tensor(obs).to(self.device).float()
-            action = th.tensor(action).to(self.device).float()
-            reward = th.tensor(reward).to(self.device).float()
-            next_obs = th.tensor(next_obs).to(self.device).float()
-            done = th.tensor(done).to(self.device).float()
-            loss = self.classifier.update(obs, action, reward, next_obs, done)
-            return loss['q_loss']

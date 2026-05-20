@@ -24,8 +24,6 @@ from libero.libero import get_libero_path
 from libero.lifelong.utils import *
 
 from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
-from buffer import LabelBuffer
-from classifier import Classifier
 from train_utils import CustomWandbCallback, collect_rollouts
 
 MAX_STEPS = 300
@@ -107,9 +105,15 @@ def main(args):
         standard_gauss_init=args.standard_gauss_init,
     )
     
-    # Initialize PRVM classifier
-    classifier = Classifier(1024, 28, classifier_type=args.classifier_type).to(cfg.device)
-    label_buffer = LabelBuffer(obs_dim=1024, act_dim=28)
+    classifier = None
+    if args.use_classifier:
+        from buffer import Buffer
+        from classifier import Classifier
+
+        obs_dim = env.observation_space.shape[0]
+        act_dim = env.action_space.shape[0]
+        buffer = Buffer(obs_dim=obs_dim, act_dim=act_dim)
+        classifier = Classifier(obs_dim=obs_dim, act_dim=act_dim, buffer=buffer).to(cfg.device)
 
     # Initialize SAC trainer
     model = SAC(
@@ -129,10 +133,9 @@ def main(args):
         verbose=1,
         policy_kwargs=policy_kwargs,
         actor_gradient_steps=args.actor_gradient_steps,
-        classifier=classifier, ## TODO: Modify this part
-        label_buffer=label_buffer,
-        reward_type="classifier", 
-        scale=args.reward_scale
+        classifier=classifier,
+        reward_scale=args.reward_scale if args.use_classifier else None,
+        update_classifier=args.use_classifier,
     )
 
     # Set up checkpoint callback to save models periodically
@@ -153,26 +156,17 @@ def main(args):
             model, env, args.init_rollouts, max_steps, log_data=True
         )
         logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * args.action_horizon)
-        
-        # Add success and failedtransitions to label buffer
-        for data in success_transitions:
-            obs = data['obs']
-            action = data['action'].reshape(-1)
-            label_buffer.add(obs, action, 1)
 
-        for data in failed_transitions:
-            obs = data['obs']
-            action = data['action'].reshape(-1)
-            label_buffer.add(obs, action, 0)
-
-        # Train classifier on initial rollouts
-        for step in range(args.classifier_init_train_steps):
-            obs, action, label = label_buffer.sample(args.classifier_batch_size)
-            obs = torch.from_numpy(obs).to(cfg.device).float()
-            action = torch.from_numpy(action).to(cfg.device).float()
-            label = torch.from_numpy(label).to(cfg.device).float()
-            print(f"Number of positive samples: {label.sum()}/{label.shape[0]}")
-            classifier.update(obs, action, label)
+        if args.use_classifier:
+            for data in success_transitions:
+                classifier.buffer.add(data["obs"], data["action"].reshape(-1), 1)
+            for data in failed_transitions:
+                classifier.buffer.add(data["obs"], data["action"].reshape(-1), 0)
+            classifier.train(
+                args.classifier_batch_size,
+                args.classifier_init_train_steps,
+                device=cfg.device,
+            )
 
     callbacks = [checkpoint_callback, logging_callback]
     
@@ -228,10 +222,15 @@ def parse_args():
     
     # Initial rollouts and classifier training arguments
     parser.add_argument("--init_rollouts", type=int, default=20, help="Number of rollouts of standard diffusion policy to collect for replay buffer before training starts")
-    
+    parser.add_argument(
+        "--use_classifier",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use classifier-based reward shaping and online classifier training (disable with --no-use_classifier)",
+    )
+
     # Classifier training arguments
     parser.add_argument("--reward_scale", type=float, default=0.05)
-    parser.add_argument("--classifier_type", type=str, default="default")
     parser.add_argument("--classifier_init_train_steps", type=int, default=100, help="Number of steps to train the classifier on the initial rollouts")
     parser.add_argument("--classifier_batch_size", type=int, default=256, help="Batch size to train the classifier on the initial rollouts")
     args = parser.parse_args()
