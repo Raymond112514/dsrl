@@ -577,16 +577,17 @@ class OffPolicyAlgorithm(BaseAlgorithm):
             self._update_info_buffer(infos, dones)
 
             for i in range(env.num_envs):
-                step_data = dict(
-                    obs=self._last_obs[i].copy(),
-                    action=buffer_actions[i].copy(),
-                    reward=rewards[i],
-                    next_obs=new_obs[i].copy(),
-                    done=dones[i],
-                    info=infos[i],
-                )
-                self.trajectory_cache[i].append(step_data)
-                self.is_success = self.is_success | (rewards == 0)
+                if self.trajectory_cache is not None:
+                    step_data = dict(
+                        obs=self._last_obs[i].copy(),
+                        action=buffer_actions[i].copy(),
+                        reward=rewards[i],
+                        next_obs=new_obs[i].copy(),
+                        done=dones[i],
+                        info=infos[i],
+                    )
+                    self.trajectory_cache[i].append(step_data)
+                self.is_success[i] = self.is_success[i] | (rewards[i] == 0)
 
             self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  
 

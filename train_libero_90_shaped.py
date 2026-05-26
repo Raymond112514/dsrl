@@ -11,6 +11,7 @@ import torch
 import sys
 sys.path.insert(0, '/home/raymond112514/dsrl/stable-baselines3')
 sys.path.append('/home/raymond112514/dsrl/classifier')
+
 from stable_baselines3 import SAC
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -63,37 +64,35 @@ def main(args):
         "camera_widths": cfg.data.img_w,
         "render_gpu_device_id": 0,
     }
-    max_steps = int(MAX_STEPS / args.action_horizon)
-    
     def make_env():
         env = OffScreenRenderEnv(**env_arg)
         return LiberoGymEnvWrapper(env, action_mag=args.action_magnitude)
-      
+
     # Make training and evaluation environments
     num_env_eval = 10
     env = make_vec_env(make_env, n_envs=num_env, vec_env_cls=SubprocVecEnv)
     env = DiffusionPolicyEnvWrapper(
         env,
-        cfg=cfg,
         num_env=num_env,
         action_mag=args.action_magnitude,
         action_horizon=args.action_horizon,
         task=task,
-        diffusion_policy_path=args.agent_path,
-        task_embeddings_path=args.task_embeddings_path,
+        agent_path=args.agent_path,
+        ckpt_name=args.ckpt_name,
     )
     env.seed(args.seed+1)
     eval_env = make_vec_env(make_env, n_envs=num_env_eval, vec_env_cls=SubprocVecEnv)
-    eval_env = DiffusionPolicyEnvWrapper(eval_env, 
-        cfg=cfg, 
-        num_env=num_env_eval, 
+    eval_env = DiffusionPolicyEnvWrapper(
+        eval_env,
+        num_env=num_env_eval,
         action_mag=args.action_magnitude,
         action_horizon=args.action_horizon,
         task=task,
-        diffusion_policy_path=args.agent_path,
-        task_embeddings_path=args.task_embeddings_path,
+        agent_path=args.agent_path,
+        ckpt_name=args.ckpt_name,
     )
     eval_env.seed(args.seed+10)
+    max_steps = int(MAX_STEPS / env.action_horizon)
 
     # Define policy network architecture
     policy_kwargs = dict(
@@ -147,7 +146,7 @@ def main(args):
     )
 
     # Set up logging callback and evaluate the base performance of the diffusion policy
-    logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, eval_env=eval_env, max_steps=max_steps, action_horizon=args.action_horizon)
+    logging_callback = CustomWandbCallback(log_freq=max_steps, use_wandb=args.use_wandb, eval_env=eval_env, max_steps=max_steps, action_horizon=env.action_horizon)
     # logging_callback.evaluate(model)
 
     # Collect initial rollouts and add to replay buffer
@@ -155,7 +154,7 @@ def main(args):
         _, success_transitions, failed_transitions = collect_rollouts(
             model, env, args.init_rollouts, max_steps, log_data=True
         )
-        logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * args.action_horizon)
+        logging_callback.set_initial_timesteps(args.init_rollouts * max_steps * num_env * env.action_horizon)
 
         if args.use_classifier:
             for data in success_transitions:
@@ -180,6 +179,7 @@ def main(args):
     if len(args.name) > 0:
         model.save(f"models/sac_libero/{args.name}")
     env.close()
+    eval_env.close()
     if args.use_wandb:
         wandb.finish()
 
@@ -196,11 +196,11 @@ def parse_args():
  
     # LIBERO wrapper arguments
     parser.add_argument("--action_magnitude", type=float, default=1.5, help="Maximum action magnitude in noise action space")
-    parser.add_argument("--action_horizon", type=int, default=4, help="Length of action chunk noise policy controls")
+    parser.add_argument("--action_horizon", type=int, default=-1, help="Noise chunk length (-1: use policy ac_chunk)")
     parser.add_argument("--task_id", type=int, default=0, help="Libero task index (the results I was showing are on task 67)")
     parser.add_argument("--num_env", type=int, default=1, help="Number of environments to run in parallel (trains faster with > 1, but have been mostly using 1 to simulate real-world conditions)")
-    parser.add_argument("--agent_path", type=str, default="/home/raymond112514/DSRL/checkpoints/libero90-kitchen1-3_25traj_base_act4_iter50k", help="Base diffusion policy path")
-    parser.add_argument("--task_embeddings_path", type=str, default="/home/raymond112514/DSRL/libero_commands_bert_embeddings.pkl", help="Path to BERT task embeddings pkl")
+    parser.add_argument("--agent_path", type=str, default="/home/raymond112514/dit-policy/checkpoints/bc_ac20_resnet18_libero_task_none_150k", help="dit-policy checkpoint directory")
+    parser.add_argument("--ckpt_name", type=str, default="latest.ckpt", help="Checkpoint filename under agent_path")
 
     # SAC network architecture arguments
     parser.add_argument("--net_arch", type=int, nargs='+', default=[1024, 1024, 1024])

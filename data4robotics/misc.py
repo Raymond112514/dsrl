@@ -82,27 +82,20 @@ def create_wandb_run(wandb_cfg, job_config, run_id=None):
     return wandb_run.id
 
 
-def init_job(cfg, suffix=None):
+def init_job(cfg):
     cfg_yaml = OmegaConf.to_yaml(cfg)
     if os.path.exists("exp_config.yaml"):
         old_config = yaml.safe_load(open("exp_config.yaml", "r"))
-        if cfg.wandb.use_wandb:
-            create_wandb_run(cfg.wandb, old_config["params"], old_config["wandb_id"])
+        create_wandb_run(cfg.wandb, old_config["params"], old_config["wandb_id"])
         resume_model = cfg.checkpoint_path
         assert os.path.exists(resume_model), "{} does not exist!".format(
             cfg.checkpoint_path
         )
     else:
         params = yaml.safe_load(cfg_yaml)
-        if cfg.wandb.use_wandb:
-            wandb_id = create_wandb_run(cfg.wandb, params)
-            save_dict = dict(wandb_id=wandb_id, params=params)
-        else:
-            save_dict = dict(params=params)
-        if suffix is not None:
-            yaml.dump(save_dict, open(f"exp_config_{suffix}.yaml", "w"))
-        else:
-            yaml.dump(save_dict, open("exp_config.yaml", "w"))
+        wandb_id = create_wandb_run(cfg.wandb, params)
+        save_dict = dict(wandb_id=wandb_id, params=params)
+        yaml.dump(save_dict, open("exp_config.yaml", "w"))
         resume_model = None
         print("Training w/ Config:")
         print(cfg_yaml)

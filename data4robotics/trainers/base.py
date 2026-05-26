@@ -34,10 +34,9 @@ class RunningMean:
 
 
 class BaseTrainer(ABC):
-    def __init__(self, model, device_id, optim_builder, r_pred_loss_weight, schedule_builder=None, rank=-1, max_iterations=-1):
+    def __init__(self, model, device_id, optim_builder, schedule_builder=None):
         self.model, self.device_id = model, device_id
-        if rank < 0:
-            self.set_device(device_id)
+        self.set_device(device_id)
         self.optim = optim_builder(self.model.parameters())
         self.schedule = (
             None if schedule_builder is None else schedule_builder(self.optim)
@@ -45,10 +44,6 @@ class BaseTrainer(ABC):
         self._trackers = dict()
         self._is_train = True
         self.set_train()
-        self.r_pred_loss_weight = r_pred_loss_weight
-        self.schedule_builder = schedule_builder
-        self.rank = rank
-        self.max_iterations = max_iterations
 
     @abstractmethod
     def training_step(self, batch_input, global_step):
@@ -112,24 +107,18 @@ class BaseTrainer(ABC):
                 self._trackers[k] = RunningMean()
 
     def log(self, key, global_step, value):
-        if self.rank <= 0:
-            log_freq = TRAIN_LOG_FREQ if self._is_train else EVAL_LOG_FREQ
-            key_prepend = "train/" if self._is_train else "eval/"
-            key = key_prepend + key
+        log_freq = TRAIN_LOG_FREQ if self._is_train else EVAL_LOG_FREQ
+        key_prepend = "train/" if self._is_train else "eval/"
+        key = key_prepend + key
 
-            if key not in self._trackers:
-                self._trackers[key] = RunningMean()
+        if key not in self._trackers:
+            self._trackers[key] = RunningMean()
 
-            tracker = self._trackers[key]
-            tracker.append(value)
+        tracker = self._trackers[key]
+        tracker.append(value)
 
-            if global_step % log_freq == 0 and wandb.run is not None:
-                wandb.log({key: tracker.mean}, step=global_step)
+        if global_step % log_freq == 0 and wandb.run is not None:
+            wandb.log({key: tracker.mean}, step=global_step)
 
     def set_device(self, device_id):
         self.model = self.model.to(device_id)
-
-    def reset_lr_schedule(self):
-        self.schedule = (
-            None if self.schedule_builder is None else self.schedule_builder(self.optim)
-        )

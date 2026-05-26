@@ -10,7 +10,7 @@ from torchvision import transforms
 
 
 class _MediumAug(nn.Module):
-    def __init__(self, pad=0, size=128):
+    def __init__(self, pad=0, size=224):
         super().__init__()
         self.pad = pad
         self.size = size
@@ -58,15 +58,16 @@ class _MediumAug(nn.Module):
         return x
 
 
-def get_gpu_transform_by_name(name, size=128):
+def get_gpu_transform_by_name(name, size=224):
     if name == "gpu_medium":
         return _MediumAug(size=size)
     raise NotImplementedError
 
 
-def get_transform_by_name(name, size=128):
+def get_transform_by_name(name, size=224):
     if "gpu" in name:
         return None
+
     if name == "preproc":
         return transforms.Compose(
             [

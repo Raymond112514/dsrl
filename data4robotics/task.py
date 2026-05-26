@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader, IterableDataset
 
 from data4robotics.replay_buffer import IterableWrapper
 
-_TEST_WORKERS = 2 #4
+_TEST_WORKERS = 4
 
 
 def _build_data_loader(buffer, batch_size, num_workers, is_train=False):
@@ -40,13 +40,11 @@ class DefaultTask:
         ac_dim,
         batch_size,
         num_workers,
-        task_text_dim,
     ):
         self.n_cams, self.obs_dim, self.ac_dim = n_cams, obs_dim, ac_dim
-        if train_buffer is not None:
-            self.train_loader = _build_data_loader(
-                train_buffer, batch_size, num_workers, is_train=True
-            )
+        self.train_loader = _build_data_loader(
+            train_buffer, batch_size, num_workers, is_train=True
+        )
         if test_buffer is not None:
             test_workers = min(num_workers, _TEST_WORKERS)
             self.test_loader = _build_data_loader(test_buffer, batch_size, test_workers)
@@ -69,18 +67,24 @@ class BCTask(DefaultTask):
         losses = []
         action_l2, action_lsig = [], []
         for batch in self.test_loader:
-            (imgs, obs), actions, mask = batch
+            if len(batch) == 3:
+                (imgs, obs), actions, mask = batch
+                task = None
+            else:
+                (imgs, obs), actions, mask, task = batch
             imgs = {k: v.to(trainer.device_id) for k, v in imgs.items()}
             obs, actions, mask = [
                 ar.to(trainer.device_id) for ar in (obs, actions, mask)
             ]
+            if task is not None:
+                task = task.to(trainer.device_id)
 
             with torch.no_grad():
                 loss = trainer.training_step(batch, global_step)
                 losses.append(loss.item())
 
                 # compare predicted actions versus GT
-                pred_actions = trainer.model.get_actions(imgs, obs)
+                pred_actions = trainer.model.get_actions(imgs, obs, task=task)
 
                 # calculate l2 loss between pred_action and action
                 l2_delta = torch.square(mask * (pred_actions - actions))

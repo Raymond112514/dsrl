@@ -8,22 +8,19 @@ import os
 import pickle as pkl
 import random
 import shutil
-import time
 
 import numpy as np
 import torch
 import tqdm
 from robobuf import ReplayBuffer as RB
-from tensorflow.io import gfile
 from torch.utils.data import Dataset, IterableDataset
 
-from data4robotics.datasets import task_idx, demo_idx
+from data4robotics.task_conditioning import TaskConditioningEncoder
 
 # cache loading from the buffer list to half memory overhead
 buf_cache = dict()
 BUF_SHUFFLE_RNG = 3904767649
-MAX_FUTURE_LEN = 200 #100
-MAX_PAST_LEN = 200
+
 
 # helper functions
 _img_to_tensor = (
@@ -38,7 +35,7 @@ def _cached_load(path):
     if path in buf_cache:
         return buf_cache[path]
 
-    with gfile.GFile(path, "rb") as f:
+    with open(path, "rb") as f:
         buf = RB.load_traj_list(pkl.load(f))
     buf_cache[path] = buf
     return buf
@@ -85,46 +82,9 @@ class RobobufReplayBuffer(Dataset):
         goal_geom_prob=0.01,
         past_frames=0,
         ac_dim=7,
-        buffer_path2='None',
-        repeat_buffer2=1,
-    ):
-        self.s_a_mask = None
-        self.load_buffer(buffer_path, 
-            transform=transform,
-            n_test_trans=n_test_trans,
-            mode=mode,
-            ac_chunk=ac_chunk,
-            cam_indexes=cam_indexes,
-            goal_indexes=goal_indexes,
-            goal_geom_prob=goal_geom_prob,
-            past_frames=past_frames,
-            ac_dim=ac_dim,
-            repeat=1)
-        if buffer_path2 != 'None':
-            self.load_buffer(buffer_path2, 
-                transform=transform,
-                n_test_trans=n_test_trans,
-                mode=mode,
-                ac_chunk=ac_chunk,
-                cam_indexes=cam_indexes,
-                goal_indexes=goal_indexes,
-                goal_geom_prob=goal_geom_prob,
-                past_frames=past_frames,
-                ac_dim=ac_dim,
-                repeat=repeat_buffer2)
-    
-    def load_buffer(self,
-        buffer_path,
-        transform=None,
-        n_test_trans=500,
-        mode="train",
-        ac_chunk=1,
-        cam_indexes=[0],
-        goal_indexes=[],
-        goal_geom_prob=0.01,
-        past_frames=0,
-        ac_dim=7,
-        repeat=1,
+        task_conditioning=False,
+        task_conditioning_mode=None,
+        language_embedding_path=None,
     ):
         assert mode in ("train", "test"), "Mode must be train/test"
         buf = _cached_load(buffer_path)
@@ -135,8 +95,7 @@ class RobobufReplayBuffer(Dataset):
             shutil.copyfile(norm_file, "./ac_norm.json")
 
         # shuffle the list with the fixed seed
-        # rng = random.Random(BUF_SHUFFLE_RNG)
-        rng = random.Random(time.time())
+        rng = random.Random(BUF_SHUFFLE_RNG)
 
         # get and shuffle list of buf indices
         index_list = list(range(len(buf)))
@@ -148,8 +107,7 @@ class RobobufReplayBuffer(Dataset):
         )
 
         self.transform = transform
-        if self.s_a_mask is None:
-            self.s_a_mask = []
+        self.s_a_mask = []
 
         self.cam_indexes = cam_indexes = list(cam_indexes)
         self.past_frames = past_frames
@@ -158,6 +116,18 @@ class RobobufReplayBuffer(Dataset):
         self.goal_geom_prob = goal_geom_prob
         self.goal_indexes = set(goal_indexes)
         assert all([g in self.cam_indexes for g in self.goal_indexes])
+
+        self.task_conditioning = task_conditioning
+        self._task_encoder = None
+        if self.task_conditioning:
+            self._task_encoder = TaskConditioningEncoder(
+                mode=task_conditioning_mode,
+                language_embedding_path=language_embedding_path,
+            )
+            print(
+                f"Task conditioning enabled: mode={task_conditioning_mode}, "
+                f"dim={self._task_encoder.dim}"
+            )
 
         for idx in tqdm.tqdm(index_list):
             t = buf[idx]
@@ -177,17 +147,22 @@ class RobobufReplayBuffer(Dataset):
                     loss_mask.append(0.0)
 
             a_t = np.concatenate(chunked_actions, 0).astype(np.float32)
-            assert ac_dim == a_t.shape[-1]
+            if ac_dim != a_t.shape[-1]:
+                raise ValueError(
+                    f"Action dimension mismatch: expected ac_dim={ac_dim}, "
+                    f"but found action shape={a_t.shape} (last dim={a_t.shape[-1]}). "
+                    f"Please check your config or buffer data."
+                )
 
             loss_mask = np.array(loss_mask, dtype=np.float32)
-            for _ in range(repeat):
-                self.s_a_mask.append((t, a_t, loss_mask, loop_t))
+            obs_meta = t.obs.obs if self.task_conditioning else None
+            self.s_a_mask.append((t, a_t, loss_mask, loop_t, obs_meta))
 
     def __len__(self):
         return len(self.s_a_mask)
 
     def __getitem__(self, idx):
-        step, a_t, loss_mask, goal = self.s_a_mask[idx]
+        step, a_t, loss_mask, goal, obs_meta = self.s_a_mask[idx]  # obs_meta may be None
 
         if self.goal_indexes:
             while np.random.uniform() > self.goal_geom_prob and goal.next is not None:
@@ -206,37 +181,18 @@ class RobobufReplayBuffer(Dataset):
 
             i_c = _img_to_tensor(i_c)
             if self.transform is not None:
-               i_c = self.transform(i_c)
+                i_c = self.transform(i_c)
 
             i_t[f"cam{idx}"] = i_c
 
         o_t, a_t = _to_tensor(o_t), _to_tensor(a_t)
-        idx0 = task_idx[step.obs.obs['task_name']]
-        idx1 = demo_idx[step.obs.obs['demo_key']]
-        idx_t = step.obs.obs['traj_t']
-        # future_t = step.obs.obs['future_states']
-        # if future_t.shape[0] > MAX_FUTURE_LEN:
-        #     future_t = future_t[0:MAX_FUTURE_LEN,:]
-        #     future_len = MAX_FUTURE_LEN
-        # else:
-        #     future_len = future_t.shape[0]
-        #     future_t = np.pad(future_t, ((0, MAX_FUTURE_LEN-future_t.shape[0]), (0,0)), mode='constant', constant_values=0)
-        # future_t = _to_tensor(future_t)
-
-        # try:
-        #     past_t = step.obs.obs['past_states']
-        #     if past_t.shape[0] > MAX_PAST_LEN:
-        #         past_t = past_t[0:MAX_PAST_LEN,:]
-        #         past_len = MAX_PAST_LEN
-        #     else:
-        #         past_len = past_t.shape[0]
-        #         past_t = np.pad(past_t, ((0, MAX_PAST_LEN-past_t.shape[0]), (0,0)), mode='constant', constant_values=0)
-        #     past_t = _to_tensor(past_t)
-        # except:
-        #     past_t, past_len, traj_t = None, None, None
-        
         loss_mask = _to_tensor(loss_mask)[:, None].repeat((1, a_t.shape[-1]))
         assert (
             loss_mask.shape[0] == a_t.shape[0]
         ), "a_t and mask shape must be ac_chunk!"
-        return (i_t, o_t), a_t, loss_mask, [idx0, idx1, idx_t] #, (future_t, future_len), (past_t, past_len)
+
+        if self.task_conditioning:
+            task_vec = self._task_encoder.encode_transition_obs(obs_meta)
+            task_t = torch.from_numpy(task_vec)
+            return (i_t, o_t), a_t, loss_mask, task_t
+        return (i_t, o_t), a_t, loss_mask
