@@ -141,6 +141,7 @@ def main(args):
         max_steps=max_steps,
         action_horizon=args.action_horizon,
     )
+    logging_callback.evaluate(model, metric_key="eval/base_success_rate")
 
     if args.init_rollouts > 0:
         collect_rollouts(model, env, args.init_rollouts, max_steps, log_data=True)

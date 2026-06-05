@@ -69,7 +69,7 @@ class CustomWandbCallback(BaseCallback):
     def set_initial_timesteps(self, timesteps):
         self.timesteps = timesteps
 
-    def evaluate(self, agent):
+    def evaluate(self, agent, metric_key="eval/success_rate"):
         if self.eval_episodes > 0:
             with torch.no_grad():
                 success = []
@@ -83,8 +83,9 @@ class CustomWandbCallback(BaseCallback):
                         success_i[reward >= 0] = 1
                     success.extend(success_i)
                 success_rate = np.mean(success)
+                print(f"{metric_key}: {success_rate:.3f}")
                 if self.use_wandb:
-                    wandb.log({"eval/success_rate": success_rate}, step=self.timesteps)
+                    wandb.log({metric_key: success_rate}, step=self.timesteps)
 
 
 def collect_rollouts(model, env, num_rollouts, max_steps, log_data=False):
