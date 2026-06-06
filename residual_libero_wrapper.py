@@ -220,23 +220,34 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
                 infos[i]['terminal_observation'] = term_obs_full.flatten().detach().cpu().numpy()
         return self._imfeat_to_numpy(self.obs), rewards, dones, infos
 
-    def step_rand(self):
+    def step_rand(self, model=None):
         diffusion_action = self._sample_diffusion_action(self.num_env)
         self.last_diffusion_action = diffusion_action
 
-        action_residual = torch.zeros(
-            self.num_env,
-            self.action_horizon * 7,
-            device=self.device,
-            dtype=torch.float32,
-        )
+        imfeat = self.im_tokens.view(self.im_tokens.size(0), -1)
+        obs_for_model = self._build_policy_obs(imfeat, diffusion_action)
+
+        if model is not None:
+            action_residual, _ = model.predict(self._imfeat_to_numpy(obs_for_model), deterministic=False)
+            action_residual = torch.tensor(action_residual, device=self.device, dtype=torch.float32)
+            action_residual = torch.clamp(action_residual, -2, 2)
+        else:
+            action_residual = torch.zeros(
+                self.num_env,
+                self.action_horizon * 7,
+                device=self.device,
+                dtype=torch.float32,
+            )
+
         if self.action_horizon > 1:
             action_residual = action_residual.view(-1, self.action_horizon, 7)
         else:
+            if len(action_residual.shape) == 1:
+                action_residual = action_residual.unsqueeze(0)
             action_residual = action_residual[:, None]
 
         final_action = diffusion_action + self.residual_scale * action_residual
-        action_residual_out = action_residual.detach().cpu().numpy()
+        action_residual_out = action_residual.view(action_residual.shape[0], -1).detach().cpu().numpy()
 
         final_action_np = final_action.detach().cpu().numpy()
         if self.action_horizon == 1:

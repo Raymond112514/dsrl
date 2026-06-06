@@ -100,7 +100,7 @@ def collect_rollouts(model, env, num_rollouts, max_steps, log_data=False):
         trajectory = [[] for _ in range(env.num_envs)]
         is_success = np.zeros(env.num_envs, dtype=bool)
         for _ in range(max_steps):
-            next_obs, reward, done, info, action_out = env.step_rand()
+            next_obs, reward, done, info, action_out = env.step_rand(model=None)
             action_out = action_out.reshape(-1, action_out.shape[1] * action_out.shape[2])
             action_out = model.policy.scale_action(action_out)
             if log_data:
