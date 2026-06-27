@@ -706,6 +706,7 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                     if self.label_buffer is not None and not self.alpha:
                         if self.reward_type == "classifier" or self.reward_type == "rnd_bonus":
                             label = 1 if self.is_success[idx] else 0
+                            print(f"Length of buffer: {len(self.label_buffer)}")
                             for data in self.trajectory_cache[idx]:
                                 obs = data['obs']
                                 action = data['action'].reshape(-1)

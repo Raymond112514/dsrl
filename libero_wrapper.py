@@ -339,6 +339,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def step_rand(self):
 		action = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
 		action_out = action.detach().cpu().numpy()
+		action_out = np.clip(action_out, -1.5, 1.5)
 		if self.action_horizon < self.policy_ac_chunk:
 			action_out = action_out[:, :self.action_horizon]
 		action_diffusion = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()

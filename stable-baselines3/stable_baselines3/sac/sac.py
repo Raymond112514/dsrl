@@ -129,7 +129,8 @@ class SAC(OffPolicyAlgorithm):
         update_classifier=True,
         scale=0.01,
         alpha=False,
-        no_repulsion=False
+        no_repulsion=False,
+        bc_reg=0.0
     ):
         super().__init__(
             policy,
@@ -179,6 +180,7 @@ class SAC(OffPolicyAlgorithm):
         self.scale = scale
         self.update_classifier=update_classifier
         self.gvl = gvl
+        self.bc_reg = bc_reg
         if _init_setup_model:
             self._setup_model()
 
@@ -233,9 +235,9 @@ class SAC(OffPolicyAlgorithm):
                 actor_loss = self.update_policy(replay_data.observations)
                 actor_losses.append(actor_loss)
 
-            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
-                classifier_loss = self.update_classifier()
-                classifier_losses.append(classifier_loss)
+                if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
+                    classifier_loss = self.train_classifier()
+                    classifier_losses.append(classifier_loss)
 
             self._n_updates += gradient_steps
             self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
@@ -329,6 +331,22 @@ class SAC(OffPolicyAlgorithm):
                 min_qf_pi, _ = th.min(q_values_pi, dim=1, keepdim=True)
                 if self.action_norm_regularization > 0:
                     actor_loss = (ent_coef * log_prob - min_qf_pi).mean() + 0.5 * self.action_norm_regularization * th.mean(actions_pi ** 2)
+                elif self.bc_reg > 0 and self.label_buffer is not None:
+                    bc_batch = self.label_buffer.sample_positive(batch_size)
+                    if bc_batch is not None:
+                        bc_obs, bc_actions = bc_batch
+                        bc_obs = th.as_tensor(bc_obs, device=self.device, dtype=th.float32)
+                        bc_actions = th.as_tensor(bc_actions, device=self.device, dtype=th.float32)
+                        mean, log_std, kwargs = self.actor.get_action_dist_params(bc_obs)
+                        self.actor.action_dist.proba_distribution(mean, log_std, **kwargs)
+                        bc_log_prob = self.actor.action_dist.log_prob(bc_actions).reshape(-1, 1)
+                        valid = th.isfinite(bc_log_prob)
+                        actor_loss = (ent_coef * log_prob - min_qf_pi).mean()
+                        if valid.any():
+                            actor_loss = actor_loss - self.bc_reg * bc_log_prob[valid].mean()
+                        self.logger.record("train/bc_log_prob",  bc_log_prob[valid].mean().item())
+                    else:
+                        actor_loss = (ent_coef * log_prob - min_qf_pi).mean()
                 else:
                     actor_loss = (ent_coef * log_prob - min_qf_pi).mean() 
                 actor_losses.append(actor_loss.item())

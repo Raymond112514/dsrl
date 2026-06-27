@@ -80,3 +80,13 @@ class LabelBuffer:
         np.random.shuffle(chosen)
 
         return self.obs[chosen], self.action[chosen], self.label[chosen]
+
+
+    def sample_positive(self, batch_size):
+        labels = self.label[:self.size].astype(np.int64)
+        idx = np.where(labels == 1)[0]
+        if len(idx) == 0:
+            return None
+        n = min(batch_size, len(idx))
+        chosen = np.random.choice(idx, size=n, replace=False)
+        return self.obs[chosen], self.action[chosen]

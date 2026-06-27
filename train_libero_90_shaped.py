@@ -98,7 +98,7 @@ class CustomWandbCallback(BaseCallback):
 				self.success_rate = 0
 				self.success_count = 0
 
-			if self.classifier is not None and False:
+			if self.classifier is not None:
 			    classifier_dir = f"/global/scratch/users/r112358/classifier/task{self.task_id}"
 			    os.makedirs(classifier_dir, exist_ok=True)
 			    torch.save(self.classifier.state_dict(), f"/global/scratch/users/r112358/classifier/task{self.task_id}/classifier_{self.timesteps}.pt")
@@ -144,11 +144,11 @@ class CustomWandbCallback(BaseCallback):
 					    all_pixel_coords.append(pixel_coords.copy())
 					    #print(len(all_pixel_coords))
 				
-				#dir_path = f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}"
-				#os.makedirs(dir_path, exist_ok=True)
-				#with open(f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}/{self.timesteps}_coords.pkl", "wb") as f:
-				#	pickle.dump(all_pixel_coords, f)
-				#	print(f"Saving pixel coords")
+				dir_path = f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}"
+				os.makedirs(dir_path, exist_ok=True)
+				with open(f"/global/scratch/users/r112358/coords/task{self.task_id}_{self.classifier.classifier_type}/{self.timesteps}_coords.pkl", "wb") as f:
+					pickle.dump(all_pixel_coords, f)
+					print(f"Saving pixel coords")
 				success_rate = np.mean(success)
 				if self.use_wandb:
 					if deterministic:
