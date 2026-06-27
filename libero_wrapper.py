@@ -19,9 +19,15 @@ from libero.lifelong.utils import *
 from libero_utils import task_to_scene_task
 
 def raw_obs_to_tensor_obs(obs, cfg):
+	"""
+	Prepare the tensor observations as input for the algorithm.
+	"""
+
 	data = {
 		"obs": {},
+		# "task_emb": task_emb.repeat(env_num, 1),
 	}
+
 	all_obs_keys = []
 	for modality_name, modality_list in cfg.data.obs.modality.items():
 		for obs_name in modality_list:
@@ -33,6 +39,10 @@ def raw_obs_to_tensor_obs(obs, cfg):
 				torch.from_numpy(obs[cfg.data.obs_key_mapping[obs_name]]),
 				obs_key=obs_name,
 			).float()
+
+	# for key in data["obs"]:
+		# data["obs"][key] = torch.stack(data["obs"][key])
+
 	data = TensorUtils.map_tensor(data, lambda x: safe_device(x, device='cuda:0'))
 	return data
 
@@ -98,6 +108,7 @@ def project_world_points_to_pixels(points_world, env, camera_name='agentview', i
 
 class LiberoGymEnvWrapper(gymnasium.Env):
 	def __init__(self, env, init_states=None, action_mag=3, max_steps=300):
+		# super().__init__()
 		super(LiberoGymEnvWrapper, self).__init__() 
 		self.env = env
 		action_space = spaces.Box(
@@ -120,14 +131,12 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 		self.im_count = 0
 		self.reset_frame = None
 		self.ee_pose = None
-		self.reset_count = 0
-		self.cached_img = None
+		# self.observation_space = env.observation_space
+		# self.action_space = env.action_space
 
 	def reset(self, seed=0):
 		obs = self.env.reset()
-		self.reset_count += 1
 		self.reset_frame = obs['agentview_image']
-		self.cached_img = obs['agentview_image']
 		self.ee_pose = obs['robot0_eef_pos']
 		if self.init_states is not None:
 			init_state_idx = np.random.randint(0, self.init_states.shape[0])
@@ -175,9 +184,12 @@ class LiberoGymEnvWrapper(gymnasium.Env):
 				obs_out = obs[k].flatten()
 			else:
 				obs_out = np.concatenate((obs_out, obs[k].flatten()), axis=0)
+		# plt.imshow(obs['agentview_image'])
+		# plt.savefig(f'./libero_im/im{self.im_count}_{self.count}.png')
+		# plt.close()
 		self.im_count += 1
-		self.cached_img = obs['agentview_image']
 		return obs_out, reward, done, False, info
+		# return np.zeros(1024).astype(np.float32), 0, False, False, {}
 	
 	def render(self):
 		return
@@ -203,6 +215,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			  task=-1,
 			  agent_path=None,
 			  proprio_obs=False,
+			  residual_scale=0.1,
 	):
 		super().__init__(env)
 		if agent_path is not None:
@@ -219,6 +232,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		else:
 			self.action_horizon = action_horizon
 		action_len = self.action_horizon
+		# if standard_actions:
+			# action_mag = 1
 		action_space = spaces.Box(
 			low=-action_mag*np.ones(7*action_len),
 			high=action_mag*np.ones(7*action_len),
@@ -229,6 +244,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		obs_dim = 512*2
 		if proprio_obs:
 			obs_dim += 9
+		obs_dim += 7 * action_len
 		observation_space = spaces.Box(
 			low=-np.inf*np.ones(obs_dim),
 			high=np.inf*np.ones(obs_dim),
@@ -254,6 +270,8 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 			]
 		)
 		self.count = 0
+		self.last_diffusion_action = None
+		self.residual_scale = residual_scale
 
 	def load_diffusion_policy(self):
 		path = self.agent_path 
@@ -268,7 +286,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		save_dict = torch.load(path + '/model.ckpt', map_location=f'cuda:{self.device}')
 		agent.load_state_dict(save_dict["model"], strict=False)
 		self.agent = agent.eval()
-		with open('/global/home/users/r112358/dsrl/libero_commands_bert_embeddings.pkl', 'rb') as f:
+		with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'libero_commands_bert_embeddings.pkl'), 'rb') as f:
 			import pickle
 			all_embeddings = pickle.load(f)
 		task = all_embeddings[self.task.language.encode('utf-8')]
@@ -287,76 +305,130 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 
 	def step_async(self, actions):
 		if not self.standard_actions:
-			# Convert to tensor and apply preprocessing
-			actions = torch.tensor(actions, device=self.device, dtype=torch.float32)
-			# actions = torch.randn_like(actions)
-			if self.action_horizon > 1:
-				actions = actions.view(-1, self.action_horizon, 7)
+			if self.last_diffusion_action is None:
+				num_envs = self.obs.shape[0] if self.obs is not None else actions.shape[0] // (7 * self.action_horizon) if len(actions.shape) == 1 else actions.shape[0]
+				diffusion_noise = torch.randn(num_envs, self.policy_ac_chunk, 7).to(device=self.device)
+				diffusion_action = self.agent.diffuse_noise(
+					diffusion_noise,
+					None,
+					self.proprio,
+					imfeat=self.im_tokens,
+					task=self.task_embed,
+				)
 				if self.action_horizon < self.policy_ac_chunk:
-					uncontrolled_actions = torch.randn(actions.shape[0], self.policy_ac_chunk - self.action_horizon, 7).to(device=self.device)
-					actions = torch.cat((actions, uncontrolled_actions), dim=1)
+					diffusion_action = diffusion_action[:, :self.action_horizon, :]
+				self.last_diffusion_action = diffusion_action
 			else:
-				if len(actions.shape) == 1:
-					actions = actions.unsqueeze(0)
-				actions = actions[:,None] 
-				
-			# Apply the diffusion model to modify actions
-			diffused_actions = self.agent.diffuse_noise(
-				actions,
-				None, 
-				self.proprio,
-				imfeat=self.im_tokens,
-				task=self.task_embed,
-			).detach().cpu().numpy()
-			if self.action_horizon == 1:
-				diffused_actions = diffused_actions[:,0]
+				diffusion_action = self.last_diffusion_action
 			
-			# Pass the diffused actions to the underlying VecEnv
-			self.venv.step_async(diffused_actions)
+			residual_actions = torch.tensor(actions, device=self.device, dtype=torch.float32)
+			if self.action_horizon > 1:
+				residual_actions = residual_actions.view(-1, self.action_horizon, 7)
+			else:
+				if len(residual_actions.shape) == 1:
+					residual_actions = residual_actions.unsqueeze(0)
+				residual_actions = residual_actions[:,None]
+			
+			final_action = diffusion_action + self.residual_scale * residual_actions
+			final_action = final_action.detach().cpu().numpy()
+			
+			if self.action_horizon == 1:
+				final_action = final_action[:,0]
+			
+			self.venv.step_async(final_action)
 		else:
 			actions = actions.reshape(-1, self.action_horizon, 7)
 			self.venv.step_async(actions)
 
 	def step_wait(self):
-		# Get results from the underlying VecEnv
 		obs, rewards, dones, infos = self.venv.step_wait()
 		obs, im_tokens = self.process_obs(obs)
 		rewards = rewards - np.ones_like(rewards)
 		
-		# Update the stored observations
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
 		self.noise = torch.randn(self.obs.shape[0], 7*self.action_horizon, device=self.device, dtype=torch.float32)
-		obs_out = self.obs
+		
+		diffusion_noise = torch.randn(self.obs.shape[0], self.policy_ac_chunk, 7).to(device=self.device)
+		diffusion_action = self.agent.diffuse_noise(
+			diffusion_noise,
+			None,
+			self.proprio,
+			imfeat=self.im_tokens,
+			task=self.task_embed,
+		)
+		if self.action_horizon < self.policy_ac_chunk:
+			diffusion_action = diffusion_action[:, :self.action_horizon, :]
+		self.last_diffusion_action = diffusion_action
+		
+		diffusion_action_flat = diffusion_action.view(diffusion_action.shape[0], -1)
+		obs_out = torch.cat([self.obs, diffusion_action_flat], dim=1)
 
 		for i in range(len(infos)):
 			if 'terminal_observation' in infos[i].keys():
 				term_obs, _ = self.process_obs(infos[i]['terminal_observation'][None], update_state=False)
-				infos[i]['terminal_observation'] = term_obs.flatten().detach().cpu().numpy()
+				term_diffusion = self.last_diffusion_action[i:i+1] if self.last_diffusion_action is not None else torch.zeros(1, self.action_horizon, 7, device=self.device)
+				term_diffusion_flat = term_diffusion.view(1, -1)
+				term_obs_full = torch.cat([term_obs, term_diffusion_flat], dim=1)
+				infos[i]['terminal_observation'] = term_obs_full.flatten().detach().cpu().numpy()
 		self.count += 1
 		return obs_out.detach().cpu().numpy(), rewards, dones, infos
 
-	def step_rand(self):
-		action = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
-		action_out = action.detach().cpu().numpy()
-		if self.action_horizon < self.policy_ac_chunk:
-			action_out = action_out[:, :self.action_horizon]
-		action_diffusion = self.agent.diffuse_noise(action, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed).detach().cpu().numpy()
-		if self.action_horizon == 1:
-			action_diffusion = action_diffusion[:,0]
+	def step_rand(self, model=None):
+		diffusion_noise = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
+		action_diffusion = self.agent.diffuse_noise(diffusion_noise, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed)
 		
-		self.venv.step_async(action_diffusion)
+		if self.action_horizon < self.policy_ac_chunk:
+			action_diffusion = action_diffusion[:, :self.action_horizon, :]
+		
+		self.last_diffusion_action = action_diffusion
+		
+		diffusion_action_flat = action_diffusion.view(action_diffusion.shape[0], -1)
+		obs_with_diffusion = torch.cat([self.obs, diffusion_action_flat], dim=1)
+		
+		if model is not None:
+			obs_with_diffusion_np = obs_with_diffusion.detach().cpu().numpy()
+			action_residual, _ = model.predict(obs_with_diffusion_np, deterministic=False)
+			action_residual = torch.tensor(action_residual, device=self.device, dtype=torch.float32)
+			action_residual = torch.clamp(action_residual, -2, 2)
+		else:
+			action_residual = torch.zeros(self.num_env, self.action_horizon * 7, device=self.device, dtype=torch.float32)
+		
+		if self.action_horizon > 1:
+			action_residual = action_residual.view(-1, self.action_horizon, 7)
+		else:
+			if len(action_residual.shape) == 1:
+				action_residual = action_residual.unsqueeze(0)
+			action_residual = action_residual[:,None]
+		final_action = action_diffusion + self.residual_scale * action_residual
+		action_residual_flat = action_residual.view(action_residual.shape[0], -1)
+		action_residual_out = action_residual_flat.detach().cpu().numpy()
+		
+		final_action_np = final_action.detach().cpu().numpy()
+		if self.action_horizon == 1:
+			final_action_np = final_action_np[:,0]
+		
+		self.venv.step_async(final_action_np)
 		obs, reward, done, info = self.venv.step_wait()
 		obs, im_tokens = self.process_obs(obs)
 		self.im_tokens = im_tokens
 
 		reward = reward - 1
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
-		obs_out = self.obs
+		
+		next_diffusion_noise = torch.randn(self.num_env, self.policy_ac_chunk, 7).to(device=self.device)
+		next_action_diffusion = self.agent.diffuse_noise(next_diffusion_noise, self.imgs, self.proprio, imfeat=self.im_tokens, task=self.task_embed)
+		if self.action_horizon < self.policy_ac_chunk:
+			next_action_diffusion = next_action_diffusion[:, :self.action_horizon, :]
+		self.last_diffusion_action = next_action_diffusion
+		
+		next_action_diffusion_flat = next_action_diffusion.view(next_action_diffusion.shape[0], -1)
+		obs_out = torch.cat([self.obs, next_action_diffusion_flat], dim=1)
+		
 		if self.standard_actions:
-			action_out = action_diffusion
+			action_residual_out = final_action_np
 		self.count += 1
-		return obs_out.detach().cpu().numpy(), reward, done, info, action_out
+		return obs_out.detach().cpu().numpy(), reward, done, info, action_residual_out
 
 	def reset(self):
 		obs = self.env.reset()
@@ -364,7 +436,21 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		self.obs = torch.tensor(obs, device=self.device, dtype=torch.float32)
 		self.im_tokens = im_tokens
 		self.noise = torch.randn(self.obs.shape[0], 7*self.action_horizon, device=self.device, dtype=torch.float32)
-		obs_out = self.obs
+		
+		diffusion_noise = torch.randn(self.obs.shape[0], self.policy_ac_chunk, 7).to(device=self.device)
+		diffusion_action = self.agent.diffuse_noise(
+			diffusion_noise,
+			None,
+			self.proprio,
+			imfeat=self.im_tokens,
+			task=self.task_embed,
+		)
+		if self.action_horizon < self.policy_ac_chunk:
+			diffusion_action = diffusion_action[:, :self.action_horizon, :]
+		self.last_diffusion_action = diffusion_action
+		
+		diffusion_action_flat = diffusion_action.view(diffusion_action.shape[0], -1)
+		obs_out = torch.cat([self.obs, diffusion_action_flat], dim=1)
 		self.count = 0
 		return obs_out.detach().cpu().numpy()
 	
@@ -389,6 +475,7 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 	def _proc_images(self, img_dict, size=(128, 128)):
 		torch_imgs = dict()
 		for i, k in enumerate(self.img_keys):
+			# bgr_img = img_dict[k][:, :, :3]
 			torch_imgs[f"cam{i}"] = None
 			for j in range(len(img_dict[k])):
 				bgr_img = torch.permute(img_dict[k][j], [1, 2, 0]).detach().cpu().numpy()

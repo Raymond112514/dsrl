@@ -11,7 +11,7 @@ import torch as th
 from gymnasium import spaces
 
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer, ReplayBufferWithImage
+from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.noise import ActionNoise, VectorizedActionNoise
 from stable_baselines3.common.policies import BasePolicy
@@ -20,8 +20,6 @@ from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, Rollout
 from stable_baselines3.common.utils import safe_mean, should_collect_more_steps
 from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.her.her_replay_buffer import HerReplayBuffer
-import imageio
-import sys
 
 SelfOffPolicyAlgorithm = TypeVar("SelfOffPolicyAlgorithm", bound="OffPolicyAlgorithm")
 
@@ -107,11 +105,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         use_sde_at_warmup: bool = False,
         sde_support: bool = True,
         supported_action_spaces: Optional[tuple[type[spaces.Space], ...]] = None,
-        label_buffer = None,
-        reward_type=None,
-        alpha=False,
-        gvl=None,
-        no_repulsion=False
     ):
         super().__init__(
             policy=policy,
@@ -141,19 +134,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         self.replay_buffer_class = replay_buffer_class
         self.replay_buffer_kwargs = replay_buffer_kwargs or {}
         self._episode_storage = None
-        self.label_buffer = label_buffer
-        self.trajectory_cache = [[] for _ in range(env.num_envs)]
-        self.is_success = np.zeros(env.num_envs, dtype=bool)
-        self.reward_type = reward_type
-        self.visited = np.empty((10000000, 2)) 
-        self.visited_size = 0
         # Save train freq parameter, will be converted later to TrainFreq object
         self.train_freq = train_freq
-        self.alpha = alpha
-        self.pool_idx = 1
-        self.gvl = True
-        self.no_repulsion = no_repulsion
-        print(f"No repulsion is set to: {self.no_repulsion}")
 
         # Update policy keyword arguments
         if sde_support:
@@ -461,45 +443,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         """
         pass
 
-    def _store_labeled_transition(
-        self,
-        replay_buffer,
-        trajectory_cache,
-        env_idx: int,
-        n_envs: int,
-    ):
-        if len(trajectory_cache) == 0:
-            return
-        imgs = np.array([step["img"] for step in trajectory_cache])
-        try:        
-            gvl_reward = self.gvl.get_reward(imgs)
-            shaped_reward = gvl_reward / 100.0
-        except:
-            shaped_reward = np.zeros(len(trajectory_cache), dtype=np.float32)
-        print(shaped_reward.flatten())
-        for step_idx, step in enumerate(trajectory_cache):
-            self._last_obs[env_idx] = step["obs"].copy()
-            if self._last_original_obs is not None:
-                self._last_original_obs[env_idx] = step["obs"].copy()
-
-            new_obs = self._last_obs.copy()
-            new_obs[env_idx] = step["next_obs"].copy()
-
-            buffer_action = np.zeros((n_envs, *step["action"].shape), dtype=step["action"].dtype)
-            buffer_action[env_idx] = step["action"]
-
-            reward = np.zeros(n_envs, dtype=np.float32)
-            reward[env_idx] = step['reward'] + shaped_reward[step_idx]
-
-            dones = np.zeros(n_envs, dtype=bool)
-            dones[env_idx] = bool(step["done"])
-
-            infos = [{} for _ in range(n_envs)]
-            infos[env_idx] = step.get("info", {})
-
-            self._store_transition(replay_buffer, buffer_action, new_obs, reward, dones, infos)  
-
-
     def _store_transition(
         self,
         replay_buffer: ReplayBuffer,
@@ -595,9 +538,6 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         :return:
         """
         
-        def print_red(text):
-            print(f"\033[91m{text}\033[0m")
-        
         # Switch to eval mode (this affects batch norm / dropout)
         self.policy.set_training_mode(False)
 
@@ -616,64 +556,27 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         continue_training = True
         while should_collect_more_steps(train_freq, num_collected_steps, num_collected_episodes):
             if self.use_sde and self.sde_sample_freq > 0 and num_collected_steps % self.sde_sample_freq == 0:
-                # Sample a new noise matrix
                 self.actor.reset_noise(env.num_envs)
 
-            imgs = None
-            if self.gvl is not None:
-                imgs = np.array(env.get_attr('cached_img'))
-            # Select action randomly or according to policy
-            
             actions, buffer_actions = self._sample_action(learning_starts, action_noise, env.num_envs)
 
-            # Rescale and perform action
             new_obs, rewards, dones, infos = env.step(actions)
 
             self.num_timesteps += env.num_envs
             num_collected_steps += 1
 
-            # Give access to local variables
             callback.update_locals(locals())
-            # Only stop training if return value is False, not when it is None.
             if not callback.on_step():
                 return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training=False)
 
-            # Retrieve reward and episode length if using Monitor wrapper
             self._update_info_buffer(infos, dones)
-
-            for i in range(env.num_envs):
-                step_data = dict(
-                    obs=self._last_obs[i].copy(),
-                    action=buffer_actions[i].copy(),
-                    reward=rewards[i],
-                    next_obs=new_obs[i].copy(),
-                    done=dones[i],
-                    info=infos[i],
-                )
-                if imgs is not None:
-                    step_data["img"] = imgs[i].copy()
-                self.trajectory_cache[i].append(step_data)
-                self.is_success = self.is_success | (rewards == 0)
-            
-            # If not doing gvl, store data in replay buffer (normalized action and unnormalized observation)
-            if self.gvl is None:
-                self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
+            self._store_transition(replay_buffer, buffer_actions, new_obs, rewards, dones, infos)  # type: ignore[arg-type]
 
             self._update_current_progress_remaining(self.num_timesteps, self._total_timesteps)
-
-            # For DQN, check if the target network should be updated
-            # and update the exploration schedule
-            # For SAC/TD3, the update is dones as the same time as the gradient update
-            # see https://github.com/hill-a/stable-baselines/issues/900
             self._on_step()
 
             for idx, done in enumerate(dones):
-                # If using gvl, store labeled transitions when trajectory ends.
-                if self.gvl is not None and (done or self.is_success[idx]):
-                    self._store_labeled_transition(replay_buffer, self.trajectory_cache[idx], idx, env.num_envs)
-
-                if done or self.is_success[idx]:
-                    # Update stats
+                if done:
                     num_collected_episodes += 1
                     self._episode_num += 1
 
@@ -681,50 +584,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
                         kwargs = dict(indices=[idx]) if env.num_envs > 1 else {}
                         action_noise.reset(**kwargs)
 
-                    # Log training infos
                     if log_interval is not None and self._episode_num % log_interval == 0:
                         self.dump_logs()
-
-                    if self.no_repulsion:
-                        label = 1 if self.is_success[idx] else 0
-                        for data in self.trajectory_cache[idx]:
-                            obs = data['obs']
-                            action = data['action'].reshape(-1)
-                            self.label_buffer.add(obs, action, 0)
-                            if label == 1:
-                                self.label_buffer.add(obs, action, 1)
-
-                    if self.alpha:
-                        label = 1 if self.is_success[idx] else 0
-                        for data in self.trajectory_cache[idx]:
-                            obs = data['obs']
-                            action = data['action'].reshape(-1)
-                            self.label_buffer.add(obs, action, label, self.pool_idx)
-                        if label == 1:
-                            self.pool_idx = 3 - self.pool_idx
-                    
-                    if self.label_buffer is not None and not self.alpha:
-                        if self.reward_type == "classifier" or self.reward_type == "rnd_bonus":
-                            label = 1 if self.is_success[idx] else 0
-                            for data in self.trajectory_cache[idx]:
-                                obs = data['obs']
-                                action = data['action'].reshape(-1)
-                                self.label_buffer.add(obs, action, label)
-                        elif self.reward_type == "gail":
-                            for data in self.trajectory_cache[idx]:
-                                obs = data['obs']
-                                action = data['action'].reshape(-1)
-                                self.label_buffer.add(obs, action, 0)
-                        elif self.reward_type == "sors":
-                            self.label_buffer.add(self.trajectory_cache[idx])
-                        elif self.reward_type == "sars":
-                            label = 1 if self.is_success[idx] else 0
-                            self.label_buffer.add(self.trajectory_cache[idx], label)
-                        else:
-                            self.label_buffer.add(self.trajectory_cache[idx])
-
-                    self.trajectory_cache[idx] = []
-                    self.is_success[idx] = False
         callback.on_rollout_end()
 
         return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training)

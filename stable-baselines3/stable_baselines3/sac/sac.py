@@ -15,9 +15,6 @@ from stable_baselines3.sac.policies import Actor, CnnPolicy, MlpPolicy, MultiInp
 
 SelfSAC = TypeVar("SelfSAC", bound="SAC")
 
-def print_green(text):
-    print(f"\033[92m{text}\033[0m")
-
 class SAC(OffPolicyAlgorithm):
     """
     Soft Actor-Critic (SAC)
@@ -120,16 +117,6 @@ class SAC(OffPolicyAlgorithm):
         _init_setup_model: bool = True,
         actor_gradient_steps: int = -1,
         action_norm_regularization: float = 0.0,
-        classifier=None,
-        label_buffer=None, 
-        gvl=None,
-        offset=0,
-        reward_type=None,
-        train_policy_only=False,
-        update_classifier=True,
-        scale=0.01,
-        alpha=False,
-        no_repulsion=False
     ):
         super().__init__(
             policy,
@@ -157,28 +144,15 @@ class SAC(OffPolicyAlgorithm):
             optimize_memory_usage=optimize_memory_usage,
             supported_action_spaces=(spaces.Box,),
             support_multi_env=True,
-            label_buffer=label_buffer,
-            gvl=gvl,
-            reward_type=reward_type,
-            alpha=alpha,
-            no_repulsion=no_repulsion
         )
 
         self.target_entropy = target_entropy
         self.log_ent_coef = None  # type: Optional[th.Tensor]
-        # Entropy coefficient / Entropy temperature
-        # Inverse of the reward scale
         self.ent_coef = ent_coef
         self.target_update_interval = target_update_interval
         self.ent_coef_optimizer: Optional[th.optim.Adam] = None
         self.actor_gradient_steps = actor_gradient_steps
         self.action_norm_regularization = action_norm_regularization
-        self.classifier = classifier
-        self.offset = offset
-        self.train_policy_only = train_policy_only
-        self.scale = scale
-        self.update_classifier=update_classifier
-        self.gvl = gvl
         if _init_setup_model:
             self._setup_model()
 
@@ -223,40 +197,15 @@ class SAC(OffPolicyAlgorithm):
         self.critic_target = self.policy.critic_target
 
     def train(self, gradient_steps: int, batch_size: int = 64) -> None:
-        # Switch to train mode (this affects batch norm / dropout)
-
-        if self.train_policy_only:
-            actor_losses = []
-            classifier_losses = []
-            for gradient_step in range(gradient_steps):
-                replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)
-                actor_loss = self.update_policy(replay_data.observations)
-                actor_losses.append(actor_loss)
-
-            if self.classifier is not None and len(self.label_buffer) > 256 and gradient_step % 10 == 0:
-                classifier_loss = self.update_classifier()
-                classifier_losses.append(classifier_loss)
-
-            self._n_updates += gradient_steps
-            self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
-            self.logger.record("train/ent_coef", 0)
-            self.logger.record("train/actor_loss", np.mean(actor_losses))
-            self.logger.record("train/critic_loss", 0)
-            self.logger.record("train/classifier_loss", np.mean(classifier_losses))
-            return
-
         self.policy.set_training_mode(True)
-        # Update optimizers learning rate
         optimizers = [self.actor.optimizer, self.critic.optimizer]
         if self.ent_coef_optimizer is not None:
             optimizers += [self.ent_coef_optimizer]
 
-        # Update learning rate according to lr schedule
         self._update_learning_rate(optimizers)
 
         ent_coef_losses, ent_coefs = [], []
         actor_losses, critic_losses = [], []
-        classifier_losses = []
 
         if self.actor_gradient_steps < 0:
             actor_gradient_idx = np.linspace(0, gradient_steps-1, gradient_steps, dtype=int)
@@ -264,22 +213,16 @@ class SAC(OffPolicyAlgorithm):
             actor_gradient_idx = np.linspace(int(gradient_steps / self.actor_gradient_steps) - 1, gradient_steps-1, self.actor_gradient_steps, dtype=int)
 
         for gradient_step in range(gradient_steps):
-            # Sample replay buffer
             replay_data = self.replay_buffer.sample(batch_size, env=self._vec_normalize_env)  # type: ignore[union-attr]
 
-            # We need to sample because `log_std` may have changed between two gradient steps
             if self.use_sde:
                 self.actor.reset_noise()
 
-            # Action by the current actor for the sampled state
             actions_pi, log_prob = self.actor.action_log_prob(replay_data.observations)
             log_prob = log_prob.reshape(-1, 1)
 
             ent_coef_loss = None
             if self.ent_coef_optimizer is not None and self.log_ent_coef is not None:
-                # Important: detach the variable from the graph
-                # so we don't change it with other losses
-                # see https://github.com/rail-berkeley/softlearning/issues/60
                 ent_coef = th.exp(self.log_ent_coef.detach())
                 ent_coef_loss = -(self.log_ent_coef * (log_prob + self.target_entropy).detach()).mean()
                 ent_coef_losses.append(ent_coef_loss.item())
@@ -288,79 +231,51 @@ class SAC(OffPolicyAlgorithm):
 
             ent_coefs.append(ent_coef.item())
 
-            # Optimize entropy coefficient, also called
-            # entropy temperature or alpha in the paper
             if ent_coef_loss is not None and self.ent_coef_optimizer is not None:
                 self.ent_coef_optimizer.zero_grad()
                 ent_coef_loss.backward()
                 self.ent_coef_optimizer.step()
 
             with th.no_grad():
-                # Select action according to policy
                 next_actions, next_log_prob = self.actor.action_log_prob(replay_data.next_observations)
-                # Compute the next Q values: min over all critics targets
                 next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
                 next_q_values, _ = th.min(next_q_values, dim=1, keepdim=True)
-                # add entropy term
                 next_q_values = next_q_values - ent_coef * next_log_prob.reshape(-1, 1)
-                # td error + entropy term
-                shaped_rewards = self.label_rewards(replay_data)
-                target_q_values = shaped_rewards + (1 - replay_data.dones) * self.gamma * next_q_values
+                target_q_values = replay_data.rewards + (1 - replay_data.dones) * self.gamma * next_q_values
 
-            # Get current Q-values estimates for each critic network
-            # using action from the replay buffer
             current_q_values = self.critic(replay_data.observations, replay_data.actions)
 
-            # Compute critic loss
             critic_loss = 0.5 * sum(F.mse_loss(current_q, target_q_values) for current_q in current_q_values)
-            assert isinstance(critic_loss, th.Tensor)  # for type checker
-            critic_losses.append(critic_loss.item())  # type: ignore[union-attr]
+            assert isinstance(critic_loss, th.Tensor)
+            critic_losses.append(critic_loss.item())
 
-            # Optimize the critic
             self.critic.optimizer.zero_grad()
             critic_loss.backward()
             self.critic.optimizer.step()
 
             if gradient_step in actor_gradient_idx:
-                # Compute actor loss
-                # Alternative: actor_loss = th.mean(log_prob - qf1_pi)
-                # Min over all critic networks
                 q_values_pi = th.cat(self.critic(replay_data.observations, actions_pi), dim=1)
                 min_qf_pi, _ = th.min(q_values_pi, dim=1, keepdim=True)
                 if self.action_norm_regularization > 0:
                     actor_loss = (ent_coef * log_prob - min_qf_pi).mean() + 0.5 * self.action_norm_regularization * th.mean(actions_pi ** 2)
                 else:
-                    actor_loss = (ent_coef * log_prob - min_qf_pi).mean() 
+                    actor_loss = (ent_coef * log_prob - min_qf_pi).mean()
                 actor_losses.append(actor_loss.item())
 
-                # Optimize the actor
                 self.actor.optimizer.zero_grad()
                 actor_loss.backward()
                 self.actor.optimizer.step()
 
-            # Update target networks
             if gradient_step % self.target_update_interval == 0:
                 polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
-                # Copy running stats, see GH issue #996
                 polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
-        
-            # Update classifier
-            if self.label_buffer is None:
-                enough_sample = False
-            else:
-                enough_sample = (self.reward_type == "sors" and len(self.label_buffer) > 16) or (self.reward_type != "sors" and len(self.label_buffer) > 256)
-            if self.classifier is not None and self.update_classifier and enough_sample and gradient_step % 10 == 0:
-                classifier_loss = self.train_classifier(batch_size=128)
-                #iclassifier_losses.append(classifier_loss)
+
         self._n_updates += gradient_steps
 
         self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
         self.logger.record("train/ent_coef", np.mean(ent_coefs))
         self.logger.record("train/actor_loss", np.mean(actor_losses))
         self.logger.record("train/critic_loss", np.mean(critic_losses))
-        #if self.classifier is not None:
-        #    self.logger.record("train/classifier_loss", np.mean(classifier_losses))
-        #    classifier_losses = []
         if len(ent_coef_losses) > 0:
             self.logger.record("train/ent_coef_loss", np.mean(ent_coef_losses))
 
@@ -382,16 +297,6 @@ class SAC(OffPolicyAlgorithm):
             progress_bar=progress_bar,
         )        
         
-    def label_rewards(self, replay_data):
-        if self.classifier is None:
-            return replay_data.rewards - self.offset
-        else:
-            obs = replay_data.observations
-            actions = replay_data.actions
-            rewards = self.classifier.rewards(obs, actions).unsqueeze(1)
-            shaped_rewards = self.scale * rewards + replay_data.rewards
-            return shaped_rewards
-
     def _excluded_save_params(self) -> list[str]:
         return super()._excluded_save_params() + ["actor", "critic", "critic_target"]  # noqa: RUF005
 
@@ -403,74 +308,3 @@ class SAC(OffPolicyAlgorithm):
         else:
             saved_pytorch_variables = ["ent_coef_tensor"]
         return state_dicts, saved_pytorch_variables
-    
-    def train_classifier(self, batch_size: int = 256):
-        if self.reward_type in ["classifier", "gail"]:
-            obs, action, label = self.label_buffer.sample(batch_size)
-            obs = th.from_numpy(obs).to(self.device).float()
-            action = th.from_numpy(action).to(self.device).float()
-            label = th.from_numpy(label).to(self.device).float()
-            loss = self.classifier.update(obs, action, label)
-            return loss
-        elif self.reward_type in ["classifier",  "rnd_bonus"]:
-            loss = self.classifier.update(self.label_buffer, batch_size=batch_size, n_epochs=1)
-            return loss
-        elif self.reward_type in ["sors", "sars"]:
-            loss = self.classifier.update(self.label_buffer, batch_size=16, n_epochs=1)
-            return loss
-        else:
-            obs, action, reward, next_obs, done = self.label_buffer.sample(batch_size)
-            obs = th.tensor(obs).to(self.device).float()
-            action = th.tensor(action).to(self.device).float()
-            reward = th.tensor(reward).to(self.device).float()
-            next_obs = th.tensor(next_obs).to(self.device).float()
-            done = th.tensor(done).to(self.device).float()
-            loss = self.classifier.update(obs, action, reward, next_obs, done)
-            return loss['q_loss']
-
-    def update_critic(self, obs, actions, returns, update_target=False) -> tuple[float]:
-        self.critic.set_training_mode(True)
-        current_q_values = self.critic(obs, actions)
-        critic_loss = sum(F.mse_loss(current_q.squeeze(-1), returns) for current_q in current_q_values)
-        self.critic.optimizer.zero_grad()
-        critic_loss.backward()
-        self.critic.optimizer.step()
-        if update_target:
-            polyak_update(self.critic.parameters(), self.critic_target.parameters(), self.tau)
-            #polyak_update(self.batch_norm_stats, self.batch_norm_stats_target, 1.0)
-        return critic_loss.item()
-
-    def update_policy(self, observations: th.Tensor) -> float:
-        self.policy.set_training_mode(True)
-        if not isinstance(observations, th.Tensor):
-            observations = th.as_tensor(observations)
-        observations = observations.to(self.device).float()
-
-        if self.ent_coef_optimizer is not None and self.log_ent_coef is not None:
-            ent_coef = th.exp(self.log_ent_coef.detach())
-        else:
-            ent_coef = self.ent_coef_tensor  # set in _setup_model() when ent_coef is not 'auto'
-
-        if self.use_sde:
-            self.actor.reset_noise()
-
-        # Actor forward: actions and log-probs for current policy
-        actions_pi, log_prob = self.actor.action_log_prob(observations)
-        log_prob = log_prob.reshape(-1, 1)
-
-        # Q-values under the current policy actions
-        f_values_pi = self.classifier.rewards(observations, actions_pi).unsqueeze(1)
-
-        # SAC actor loss (+ optional L2 regularization on actions)
-        if self.action_norm_regularization > 0:
-            actor_loss = (ent_coef * log_prob - f_values_pi).mean() \
-                     + 0.5 * self.action_norm_regularization * th.mean(actions_pi ** 2)
-        else:
-            actor_loss = (ent_coef * log_prob - f_values_pi).mean()
-
-        # Optimize actor only
-        self.actor.optimizer.zero_grad()
-        actor_loss.backward()
-        self.actor.optimizer.step()
-
-        return float(actor_loss.item())
