@@ -298,6 +298,11 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		diffusion_policy = DiffusionPolicyWrapper(self.agent, self.task_embed)
 		return diffusion_policy, self.policy_ac_chunk, 7
 
+	def get_base_action_flat(self):
+		if self.last_diffusion_action is None:
+			return None
+		return self.last_diffusion_action.reshape(self.last_diffusion_action.shape[0], -1).detach().cpu().numpy()
+
 	def get_gripper_pos(self):
 		gripper_pos = np.asarray(self.venv.get_attr('ee_pose'))
 		pixel_coords = self.venv.env_method('project_world_points_to_pixels', gripper_pos, 'agentview', (128, 128), indices=0)
