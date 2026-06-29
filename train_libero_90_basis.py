@@ -141,7 +141,7 @@ def main(args):
             project="libero_residual",
             name=args.name or None,
             monitor_gym=True,
-            group="libero-fixed",
+            group=args.group,
             save_code=True,
             config=vars(args),
         )
@@ -239,6 +239,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Eigenbasis Residual RL Training")
     parser.add_argument("--name", type=str, default="", help="Name of the run")
     parser.add_argument("--use_wandb", action="store_true", help="Use wandb for logging")
+    parser.add_argument("--group", type=str, default="ungroup")
     parser.add_argument("--standard_actions", action="store_true", help="Run normal RL instead of residual RL")
     parser.add_argument("--noise_state", action="store_true", help="Add gaussian noise to policy input")
     parser.add_argument("--task_id", type=int, default=7, help="LIBERO-90 task index")
