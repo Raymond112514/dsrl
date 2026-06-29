@@ -34,9 +34,22 @@ from libero.libero import get_libero_path
 from libero_wrapper import LiberoGymEnvWrapper
 from libero_wrapper_basis import DiffusionPolicyBasisEnvWrapper
 from training_utils import collect_rollouts, init_zero_residual_weights, CustomWandbCallback
-from action_eigenspace import fit_action_basis
+from action_eigenspace import fit_action_basis, load_action_basis, resolve_offline_basis_path
 
 MAX_STEPS = 300 / 4
+DEFAULT_OFFLINE_BASIS_PATH = os.path.join(
+    os.path.dirname(REPO_ROOT),
+    "dimension",
+    "output",
+    "demo_eigenspace",
+    "libero_90_k4.npz",
+)
+DEFAULT_OFFLINE_BASIS_DIR = os.path.join(
+    os.path.dirname(REPO_ROOT),
+    "dimension",
+    "output",
+    "demo_eigenspace",
+)
 
 
 def build_env(cfg, task, num_env, args):
@@ -152,23 +165,54 @@ def main(args):
     model = build_model(env, args, cfg.device)
 
     if args.init_rollouts <= 0:
-        raise ValueError("init_rollouts must be > 0 to fit the action basis")
+        raise ValueError("init_rollouts must be > 0 to seed the replay buffer")
 
-    init_success_rate, base_actions = collect_rollouts(
-        model,
-        env,
-        args.init_rollouts,
-        max_steps=max_steps,
-        log_data=True,
-        collect_base_actions=True,
-    )
-    V, explained_ratio = fit_action_basis(base_actions, args.n_basis)
-    env.set_basis(V)
-    eval_env.set_basis(V)
+    use_offline_basis = args.use_offline_basis or args.offline_basis_path or args.offline_basis_dir
+    if use_offline_basis:
+        if args.offline_basis_path:
+            basis_path = args.offline_basis_path
+        elif args.offline_basis_dir:
+            basis_path = resolve_offline_basis_path(
+                args.offline_basis_dir,
+                args.action_horizon,
+            )
+        else:
+            basis_path = DEFAULT_OFFLINE_BASIS_PATH
+        V, explained_ratio = load_action_basis(basis_path, n_basis=args.n_basis)
+        if V.shape[0] != args.action_horizon * 7:
+            raise ValueError(
+                f"Offline basis feature dim {V.shape[0]} != "
+                f"action_horizon * 7 ({args.action_horizon * 7})"
+            )
+        print(f"Loaded offline basis from {basis_path} (shape {V.shape})")
+        env.set_basis(V)
+        eval_env.set_basis(V)
+        init_success_rate = collect_rollouts(
+            model,
+            env,
+            args.init_rollouts,
+            max_steps=max_steps,
+            log_data=True,
+            collect_base_actions=False,
+        )
+    else:
+        init_success_rate, base_actions = collect_rollouts(
+            model,
+            env,
+            args.init_rollouts,
+            max_steps=max_steps,
+            log_data=True,
+            collect_base_actions=True,
+        )
+        V, explained_ratio = fit_action_basis(base_actions, args.n_basis)
+        env.set_basis(V)
+        eval_env.set_basis(V)
+
     if args.use_wandb:
         wandb.log({
             "train/init_rollout_success_rate": init_success_rate,
             "train/buffer_size": model.replay_buffer.size(),
+            "basis/source": "offline" if use_offline_basis else "rollout",
             "basis/total_explained_variance": float(explained_ratio.sum()),
             **{
                 f"basis/pc_{i}_explained_variance": float(ratio)
@@ -223,6 +267,29 @@ def parse_args():
     parser.add_argument("--tensorboard_log", type=str, default=DEFAULT_TENSORBOARD_LOG, help="TensorBoard log directory")
     parser.add_argument("--n_basis", type=int, default=8, help="Number of PCA basis vectors for residual actions")
     parser.add_argument("--basis_scale", type=float, default=0.01, help="Scale factor lambda for basis residual")
+    parser.add_argument(
+        "--use_offline_basis",
+        action="store_true",
+        help=(
+            "Load pooled demo basis (default path: dimension/output/demo_eigenspace/"
+            "libero_90_k<action_horizon>.npz)"
+        ),
+    )
+    parser.add_argument(
+        "--offline_basis_path",
+        type=str,
+        default="",
+        help="Path to pooled demo basis .npz (from dimension/fit_demo_eigenspace.py)",
+    )
+    parser.add_argument(
+        "--offline_basis_dir",
+        type=str,
+        default="",
+        help=(
+            "Directory containing pooled basis; resolves "
+            "<dir>/libero_90_k<action_horizon>.npz"
+        ),
+    )
     return parser.parse_args()
 
 
