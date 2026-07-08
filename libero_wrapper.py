@@ -304,9 +304,23 @@ class DiffusionPolicyEnvWrapper(VecEnvWrapper):
 		return self.last_diffusion_action.reshape(self.last_diffusion_action.shape[0], -1).detach().cpu().numpy()
 
 	def get_gripper_pos(self):
+		img_h = self.cfg.data.img_h if self.cfg is not None else 128
+		img_w = self.cfg.data.img_w if self.cfg is not None else 128
 		gripper_pos = np.asarray(self.venv.get_attr('ee_pose'))
-		pixel_coords = self.venv.env_method('project_world_points_to_pixels', gripper_pos, 'agentview', (128, 128), indices=0)
-		return np.asarray(pixel_coords)[0]
+		if gripper_pos.ndim == 1:
+			gripper_pos = gripper_pos[None]
+		pixels = []
+		for i in range(self.num_env):
+			px = self.venv.env_method(
+				'project_world_points_to_pixels',
+				gripper_pos[i:i + 1],
+				'agentview',
+				(img_h, img_w),
+				indices=i,
+			)[0][0]
+			pixels.append(px)
+		pixels = np.asarray(pixels, dtype=np.float32)
+		return pixels[0] if self.num_env == 1 else pixels
 
 	def step_async(self, actions):
 		if not self.standard_actions:

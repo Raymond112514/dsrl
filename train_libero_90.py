@@ -32,7 +32,7 @@ import robomimic.utils.obs_utils as ObsUtils
 from libero.libero.envs import OffScreenRenderEnv
 from libero.libero import get_libero_path
 from libero_wrapper import LiberoGymEnvWrapper, DiffusionPolicyEnvWrapper
-from training_utils import collect_rollouts, init_zero_residual_weights, CustomWandbCallback
+from training_utils import collect_rollouts, init_zero_residual_weights, CustomWandbCallback, capture_background_frame
 
 MAX_STEPS = 300 / 4
 
@@ -163,6 +163,7 @@ def main(args):
         use_wandb=args.use_wandb,
         logging_env=eval_env,
         max_steps=max_steps,
+        background_frame=capture_background_frame(cfg, task)[0] if args.use_wandb else None,
     )
 
     model.learn(total_timesteps=args.total_timesteps, callback=callback)
