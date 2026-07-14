@@ -34,7 +34,12 @@ from libero.libero import get_libero_path
 from libero_wrapper import LiberoGymEnvWrapper
 from libero_wrapper_basis import DiffusionPolicyBasisEnvWrapper
 from training_utils import collect_rollouts, init_zero_residual_weights, CustomWandbCallback, capture_background_frame
-from action_eigenspace import fit_action_basis, load_action_basis, resolve_offline_basis_path
+from action_eigenspace import (
+    fit_action_basis,
+    load_action_basis,
+    make_random_basis,
+    resolve_offline_basis_path,
+)
 
 MAX_STEPS = 300 / 4
 DEFAULT_OFFLINE_BASIS_PATH = os.path.join(
@@ -167,8 +172,15 @@ def main(args):
     if args.init_rollouts <= 0:
         raise ValueError("init_rollouts must be > 0 to seed the replay buffer")
 
-    use_offline_basis = args.use_offline_basis or args.offline_basis_path or args.offline_basis_dir
-    if use_offline_basis:
+    action_dim = args.action_horizon * 7
+    basis_source = args.basis_source
+    if basis_source == "auto":
+        use_offline = (
+            args.use_offline_basis or args.offline_basis_path or args.offline_basis_dir
+        )
+        basis_source = "offline" if use_offline else "rollout"
+
+    if basis_source == "offline":
         if args.offline_basis_path:
             basis_path = args.offline_basis_path
         elif args.offline_basis_dir:
@@ -176,13 +188,18 @@ def main(args):
                 args.offline_basis_dir,
                 args.action_horizon,
             )
-        else:
+        elif args.use_offline_basis:
             basis_path = DEFAULT_OFFLINE_BASIS_PATH
+        else:
+            raise ValueError(
+                "--basis-source offline requires --use_offline_basis, "
+                "--offline_basis_path, or --offline_basis_dir"
+            )
         V, explained_ratio = load_action_basis(basis_path, n_basis=args.n_basis)
-        if V.shape[0] != args.action_horizon * 7:
+        if V.shape[0] != action_dim:
             raise ValueError(
                 f"Offline basis feature dim {V.shape[0]} != "
-                f"action_horizon * 7 ({args.action_horizon * 7})"
+                f"action_horizon * 7 ({action_dim})"
             )
         print(f"Loaded offline basis from {basis_path} (shape {V.shape})")
         env.set_basis(V)
@@ -195,7 +212,22 @@ def main(args):
             log_data=True,
             collect_base_actions=False,
         )
-    else:
+    elif basis_source == "random":
+        V, explained_ratio = make_random_basis(
+            action_dim, args.n_basis, seed=args.seed
+        )
+        print(f"Built random QR basis with shape {V.shape}")
+        env.set_basis(V)
+        eval_env.set_basis(V)
+        init_success_rate = collect_rollouts(
+            model,
+            env,
+            args.init_rollouts,
+            max_steps=max_steps,
+            log_data=True,
+            collect_base_actions=False,
+        )
+    elif basis_source == "rollout":
         init_success_rate, base_actions = collect_rollouts(
             model,
             env,
@@ -207,12 +239,14 @@ def main(args):
         V, explained_ratio = fit_action_basis(base_actions, args.n_basis)
         env.set_basis(V)
         eval_env.set_basis(V)
+    else:
+        raise ValueError(f"Unknown basis_source={basis_source!r}")
 
     if args.use_wandb:
         wandb.log({
             "train/init_rollout_success_rate": init_success_rate,
             "train/buffer_size": model.replay_buffer.size(),
-            "basis/source": "offline" if use_offline_basis else "rollout",
+            "basis/source": basis_source,
             "basis/total_explained_variance": float(explained_ratio.sum()),
             **{
                 f"basis/pc_{i}_explained_variance": float(ratio)
@@ -269,6 +303,18 @@ def parse_args():
     parser.add_argument("--tensorboard_log", type=str, default=DEFAULT_TENSORBOARD_LOG, help="TensorBoard log directory")
     parser.add_argument("--n_basis", type=int, default=8, help="Number of PCA basis vectors for residual actions")
     parser.add_argument("--basis_scale", type=float, default=0.01, help="Scale factor lambda for basis residual")
+    parser.add_argument("--seed", type=int, default=0, help="Random seed used for random QR basis ablation")
+    parser.add_argument(
+        "--basis_source",
+        type=str,
+        default="auto",
+        choices=["auto", "rollout", "offline", "random"],
+        help=(
+            "How to obtain the residual basis. "
+            "'auto' uses offline if offline flags are set, else rollout PCA. "
+            "'random' uses a QR orthonormal random basis (ablation)."
+        ),
+    )
     parser.add_argument(
         "--use_offline_basis",
         action="store_true",

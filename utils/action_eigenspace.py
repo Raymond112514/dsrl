@@ -14,6 +14,18 @@ def fit_action_basis(data, n_components):
     return pca.components_.T, pca.explained_variance_ratio_
 
 
+def make_random_basis(feature_dim, n_components, seed=None):
+    """Random orthonormal basis via QR. Returns V (D, k), uniform explained ratios."""
+    k = min(n_components, feature_dim)
+    if k <= 0:
+        raise ValueError(f"n_components must be > 0, got {n_components}")
+    rng = np.random.default_rng(seed)
+    Q, _ = np.linalg.qr(rng.normal(size=(feature_dim, k)))
+    V = Q[:, :k].astype(np.float32)
+    explained = np.full(k, 1.0 / k, dtype=np.float32)
+    return V, explained
+
+
 def save_action_basis(path, V, explained_variance_ratio, **metadata):
     """Save basis in the format produced by dimension/fit_demo_eigenspace.py."""
     path = Path(path)

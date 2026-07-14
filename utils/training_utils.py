@@ -169,11 +169,18 @@ class CustomWandbCallback(BaseCallback):
         self.episode_ever_success = None
         self.residual_to_base_ratios = []
         self.max_steps = max_steps
-        self.timesteps = 0
+        self._eval_counter = 0
         self.background_frame = background_frame
         self.train_trajectories = []
         self._active_trajs = None
         self._ran_initial_eval = False
+
+    def _wandb_step(self, step=None):
+        if step is None:
+            step = self._eval_counter
+        if self.use_wandb and wandb.run is not None and wandb.run.step is not None:
+            step = max(int(step), int(wandb.run.step))
+        return step
 
     def _on_training_start(self) -> None:
         if self.eval_episodes > 0 and not self._ran_initial_eval:
@@ -216,7 +223,7 @@ class CustomWandbCallback(BaseCallback):
 
         rew = rewards + np.ones_like(rewards)
         self.episode_rewards.append(np.mean(rew))
-        self.timesteps += 4
+        self._eval_counter += 4
 
         if self.n_calls % self.log_freq == 0 and len(self.episode_rewards) > 0:
             if self.use_wandb:
@@ -234,14 +241,14 @@ class CustomWandbCallback(BaseCallback):
                 }
                 if self.residual_to_base_ratios:
                     log_dict["train/residual_to_base_ratio"] = np.mean(self.residual_to_base_ratios)
-                wandb.log(log_dict, step=self.timesteps)
+                wandb.log(log_dict, step=self._wandb_step())
             self.episode_rewards = []
             self.episode_lengths = []
             self.success_rate = 0
             self.success_count = 0
             self.residual_to_base_ratios = []
 
-        if self.timesteps % self.eval_interval == 0:
+        if self._eval_counter % self.eval_interval == 0:
             self.evaluate(self.locals['self'], deterministic=False)
         return True
 
@@ -299,11 +306,7 @@ class CustomWandbCallback(BaseCallback):
                     log_dict["eval/train_trajectories"] = wandb.Image(traj_img)
                     log_dict["eval/train_trajectory_heatmap"] = wandb.Image(heatmap_img)
                     self.train_trajectories = []
-                log_step = self.timesteps
-                if wandb.run is not None and wandb.run.step is not None:
-                    log_step = max(log_step, int(wandb.run.step))
-                self.timesteps = log_step
-                wandb.log(log_dict, step=log_step)
+                wandb.log(log_dict, step=self._wandb_step())
 
 
 def collect_trajectory_rollouts(env, model, num_rollouts, max_steps):
